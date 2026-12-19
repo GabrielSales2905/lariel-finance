@@ -47,7 +47,7 @@
     s.appendChild(svg('path', { d: para < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7' }));
     return s;
   }
-  function rosto(tom) { return MASCARA.rosto(LUZ[tom] || '#4dff9d'); }
+  function rosto(tom) { return MASCARA.rosto(LUZ[tom]); }
 
   // ---------- acesso ----------
   function lerAcesso(texto) {
@@ -111,12 +111,12 @@
     var prox = LF.agruparFaturas(LF.emAberto(db, h, U.mais(h, 30)).filter(function (i) { return !i.entrada; })).slice(0, 4);
     return [
       convite && el('div', { classe: 'instalar' }, el('span', {}, 'Deixe o app na tela inicial do celular.'), el('button', { classe: 'botao', aoTocar: instalar }, 'Instalar')),
-      el('section', { classe: 'trono' }, MASCARA.manto(LUZ[rec[0].tom] || '#4dff9d'), el('div', { classe: 'placa heroi' },
+      el('section', { classe: 'placa heroi' },
         el('p', { classe: 'titulo' }, s.dias === 1 ? 'Dá para gastar hoje' : 'Dá para gastar até domingo'),
         el('p', { classe: 'valor ' + (s.valor > 0 ? 'mais' : 'menos') }, grana(s.valor, true)),
         el('p', { classe: 'nota' }, 'Inclui mercado, gasolina e lazer. As contas dos próximos 30 dias e a reserva de ' + grana(db.config.reserva, true) + ' já estão separadas.'),
-        el('p', { classe: 'conclusao' }, el('span', {}, el('b', {}, frase[0]), frase.slice(1))))),
-      el('section', { classe: 'avisos' }, el('h2', {}, 'O guardião avisa'), el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); }))),
+        el('p', { classe: 'conclusao' }, el('span', {}, el('b', {}, frase[0]), frase.slice(1)))),
+      el('section', { classe: 'avisos' }, rosto(rec[0].tom), el('div', { classe: 'placa' }, el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); })))),
       el('section', {}, el('h2', {}, 'Até ' + fim),
         linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Ainda sai', num(-m.aPagar)),
         el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(m.noFim))),
@@ -362,7 +362,7 @@
   function telaTrava() {
     var tem = !!trava(), e = $('trava');
     function monta(titulo, texto, botao, acao) {
-      e.replaceChildren(el('div', { classe: 'trava-arte' }, MASCARA.manto(est.avisoTrava ? LUZ.ruim : '#4dff9d')), el('div', { classe: 'trava-marca' }, MASCARA.marca(), el('span', {}, 'Finance')),
+      e.replaceChildren(el('div', { classe: 'trava-arte' }, rosto(est.avisoTrava ? 'ruim' : 'bom')), el('div', { classe: 'trava-marca' }, MASCARA.marca(), el('span', {}, 'Finance')),
         el('h1', {}, titulo), el('p', { classe: 'nota' }, texto), el('p', { classe: 'erro', role: 'alert' }, est.avisoTrava),
         el('button', { classe: 'botao', aoTocar: acao }, botao), el('button', { classe: 'ver', aoTocar: esquecer }, 'Desconectar este celular'));
       e.hidden = false;

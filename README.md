@@ -7,6 +7,5 @@ Organizador financeiro de família, para celular. A base é uma planilha do Goog
 - `ferramentas/`: `montar.py` gera o arquivo único do Apps Script; `enviar.py` grava lançamentos na planilha.
 - `testes/`: abra `testes.html` e `ponte.html` num servidor local (rode `montar.py` antes).
 - `testes/telas.py`: abre o app num Chrome em tamanho de celular e confere telas, chat e trava (Playwright).
-- `ferramentas/icones.py`: refaz os ícones a partir de `docs/mascara.js`.
 
 Sem código de acesso, o app mostra **dados fictícios**. Não há dado real, chave ou endereço da planilha neste repositório.

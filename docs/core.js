@@ -63,22 +63,25 @@ var LF = (function () {
       return {
         id: String(l.id || ''), data: l.data, descricao: l.descricao || '', categoria: l.categoria || '',
         tipo: tipo(l.categoria, l.descricao), valor: cent(l.valor), pessoa: l.pessoa || 'Casa', conta: l.conta || '',
-        vencimento: l.vencimento || l.data, pago: l.pago || '', parcela: l.parcela || '', previsao: String(l.previsao || '')
+        vencimento: l.vencimento || l.data, pago: l.pago || '', parcela: l.parcela || '', previsao: String(l.previsao || ''), meta: String(l.meta || '')
       };
     }).filter(function (l) { return l.data; });
     var prev = (bruto.previsoes || []).map(function (p) {
       return {
         id: String(p.id || ''), descricao: p.descricao || '', categoria: p.categoria || '', tipo: tipo(p.categoria, p.descricao),
         pessoa: p.pessoa || 'Casa', valor: cent(p.valor), frequencia: limpo(p.frequencia), dia: limpo(p.dia),
-        inicio: p.inicio || '', fim: p.fim || ''
+        inicio: p.inicio || '', fim: p.fim || '', meta: String(p.meta || '')
       };
     });
     var contas = (bruto.contas || []).map(function (c) {
       return { conta: c.conta, tipo: limpo(c.tipo), pessoa: c.pessoa || '', saldo: cent(c.saldo), saldoEm: c.saldoEm || '' };
     });
+    var metas = (bruto.metas || []).map(function (m) {
+      return { id: String(m.id || ''), nome: m.nome || '', alvo: cent(m.alvo), inicial: cent(m.guardado), desde: m.desde || '', prazo: m.prazo || '' };
+    }).filter(function (m) { return m.id && m.alvo > 0; });
     return {
       config: { familia: (bruto.config || {}).familia || 'Lariel', reserva: cent((bruto.config || {}).reserva) },
-      plano: plano, porCategoria: porCategoria, lancamentos: lanc, previsoes: prev, contas: contas, avisos: avisos
+      plano: plano, porCategoria: porCategoria, lancamentos: lanc, previsoes: prev, contas: contas, metas: metas, avisos: avisos
     };
   }
 
@@ -344,6 +347,57 @@ var LF = (function () {
     })).sort(function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : 0; });
   }
 
+  /* O que vira aviso na agenda: contas, faturas, parcelas e depósitos das metas ainda em aberto. */
+  function compromissos(db, hoje, ate) {
+    return agruparFaturas(emAberto(db, hoje, ate).filter(function (i) { return !i.entrada; }));
+  }
+
+  // ---------- metas ----------
+  function mesAno(d) { return nomeMes(d) + ' de ' + d.slice(0, 4); }
+  /*
+   * Guardado = valor inicial + depósitos já feitos para a meta (retirada entra negativa).
+   * A data de chegada usa só depósitos previstos de hoje em diante; nada é presumido.
+   */
+  function metas(db, hoje) {
+    return db.metas.map(function (m) {
+      var dep = db.lancamentos.filter(function (l) { return l.meta === m.id && l.tipo === 'investimento'; });
+      function feito(l) { return l.pago && l.pago <= hoje; }
+      var guardado = m.inicial + soma(dep, function (l) { return feito(l) && l.pago >= m.desde; }), falta = Math.max(0, m.alvo - guardado);
+      var prev = db.previsoes.filter(function (p) { return p.meta === m.id && p.tipo === 'investimento'; }), vem = [];
+      if (falta) {
+        vem = dep.filter(function (l) { return !feito(l); }).map(function (l) { return { data: l.vencimento < hoje ? hoje : l.vencimento, valor: l.valor }; });
+        casar({ previsoes: prev, lancamentos: dep }, hoje, mais(hoje, 3650)).forEach(function (o) {
+          if (!o.lancamento) { vem.push({ data: o.data, valor: o.previsao.valor }); }
+        });
+        vem.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+      }
+      var junta = guardado, chega = '', mesesComDeposito = {}, seguinte = mesMais(mesDe(hoje), 1);
+      vem.forEach(function (v) {
+        junta += v.valor;
+        if (!chega && junta >= m.alvo) { chega = v.data; }
+        if (!m.prazo || v.data <= m.prazo) { mesesComDeposito[mesDe(v.data)] = 1; }
+      });
+      var porMes = soma(vem, function (v) { return mesDe(v.data) === seguinte; }), precisa = 0;
+      if (falta && m.prazo && m.prazo >= hoje) {
+        var n = Object.keys(mesesComDeposito).length || Math.max(1, (+m.prazo.slice(0, 4) - +hoje.slice(0, 4)) * 12 + (+m.prazo.slice(5, 7)) - (+hoje.slice(5, 7)));
+        precisa = Math.ceil(falta / n / 100) * 100;
+      }
+      var r = { id: m.id, nome: m.nome, alvo: m.alvo, guardado: guardado, falta: falta, prazo: m.prazo, chegaEm: chega, porMes: porMes, precisaPorMes: precisa,
+        parte: Math.max(0, Math.min(1, guardado / m.alvo)) };
+      var ritmo = porMes ? 'Com ' + grana(porMes, true) + ' por mês' : 'Com o que está previsto';
+      if (!falta) { r.situacao = 'concluida'; r.tom = 'bom'; r.texto = 'Meta alcançada.'; }
+      else if (m.prazo && m.prazo < hoje) { r.situacao = 'vencida'; r.tom = 'ruim'; r.texto = 'O prazo passou e ainda faltam ' + grana(falta, true) + '.'; }
+      else if (!vem.length) {
+        r.situacao = 'sem_plano'; r.tom = 'atencao';
+        r.texto = 'Ainda sem depósito previsto.' + (precisa ? ' Para chegar no prazo, guardem ' + grana(precisa, true) + ' por mês.' : '');
+      } else if (!chega || (m.prazo && chega > m.prazo)) {
+        r.situacao = 'atrasada'; r.tom = 'atencao';
+        r.texto = ritmo + (chega ? ', só chega em ' + mesAno(chega) + '.' : ', não chega ao valor.') + (precisa ? ' Para cumprir o prazo, guardem ' + grana(precisa, true) + ' por mês.' : '');
+      } else { r.situacao = 'no_ritmo'; r.tom = 'bom'; r.texto = 'No ritmo. ' + ritmo + ', chega em ' + mesAno(chega) + '.'; }
+      return r;
+    });
+  }
+
   // ---------- avisos automáticos ----------
   function recados(db, hoje) {
     var r = [], m = mesAtual(db, hoje), s = semana(db, hoje), mes = mesDe(hoje), ant = mesMais(mes, -1);
@@ -432,6 +486,19 @@ var LF = (function () {
       return ok('Melhor esperar. Com esse gasto, faltariam ' + grana(-resta) + ' em ' + br(s0.aperto.data) + '.', 'ruim');
     }
 
+    if (/\bmetas?\b/.test(q) || (/falta|quando|guard|junt|cheg/.test(q) && !/gast|\b(contas?|boletos?|faturas?)\b/.test(q))) {
+      var ms = metas(db, hoje), citada = ms.filter(function (x) {
+        return limpo(x.nome).split(' ').some(function (w) { return w.length > 3 && new RegExp('\\b' + w.replace(/[^a-z0-9]/g, '') + '\\b').test(q); });
+      })[0];
+      if (citada) {
+        return ok(citada.nome + ': guardados ' + grana(citada.guardado) + ' de ' + grana(citada.alvo) + (citada.falta ? ', faltam ' + grana(citada.falta) : '') + '. ' + citada.texto, citada.tom);
+      }
+      if (/\bmetas?\b/.test(q)) {
+        if (!ms.length) { return ok('Vocês ainda não têm metas cadastradas.'); }
+        return ok(ms.map(function (x) { return x.nome + ' (' + Math.floor(x.parte * 100) + '%): ' + x.texto; }).join('\n'), ms.some(function (x) { return x.tom !== 'bom'; }) ? 'atencao' : 'bom');
+      }
+    }
+
     if (/quanto.*(posso|podemos|da pra|da para|pode).*gastar|quanto.*gastar|limite da semana/.test(q)) {
       var s = semana(db, hoje);
       if (s.valor <= 0) { return ok('Nada além das contas, por enquanto. O dia mais apertado é ' + br(s.aperto.data) + ', com ' + grana(s.aperto.saldo) + '.', 'ruim'); }
@@ -504,7 +571,10 @@ var LF = (function () {
       caixa: { saldo: r(m.saldo), aReceber: r(m.aReceber), aPagar: r(m.aPagar), fimDoMes: r(m.noFim), contasCobertas: m.cobre, negativoEm: m.negativoEm || null },
       semana: { ate: s.ate, podeGastar: r(s.valor), porDia: r(s.porDia) },
       resultado: { realizado: r(d.realizado.resultado), previsto: r(d.previsto.resultado), receitas: r(d.previsto.receitas), despesas: r(d.previsto.despesas) },
-      recados: recados(db, hoje)
+      recados: recados(db, hoje),
+      metas: metas(db, hoje).map(function (x) {
+        return { nome: x.nome, alvo: r(x.alvo), guardado: r(x.guardado), falta: r(x.falta), prazo: x.prazo || null, chegaEm: x.chegaEm || null, situacao: x.situacao };
+      })
     };
   }
 
@@ -529,7 +599,7 @@ var LF = (function () {
     preparar: preparar, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
     pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
-    casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
+    compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
     util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };
 })();

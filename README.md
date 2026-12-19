@@ -5,6 +5,7 @@ Organizador financeiro de família, para celular. A base é uma planilha do Goog
 - `docs/`: o app (HTML, CSS e JavaScript puros, instalável no Android). `core.js` tem todas as contas.
 - `planilha/Codigo.gs`: ponte em Apps Script entre a planilha e o app. Só responde a quem tem código de acesso.
 - `ferramentas/`: `montar.py` gera o arquivo único do Apps Script; `enviar.py` grava lançamentos na planilha.
+- `planilha/appsscript.json`: permissões do script. A da agenda alcança só agendas criadas por ele.
 - `testes/`: abra `testes.html` e `ponte.html` num servidor local (rode `montar.py` antes).
 - `testes/telas.py`: abre o app num Chrome em tamanho de celular e confere telas, chat e trava (Playwright).
 

@@ -112,6 +112,14 @@ details.conta .lista > li { padding: 7px 0; font-size: 15px; }
 .trilho i { display: block; height: 100%; background: var(--verde); border-radius: 0 4px 4px 0; }
 .trilho .atencao { background: var(--alerta); } .trilho .ruim { background: var(--menos); }
 
+.meta { border-top: 1px solid var(--linha); padding-top: 18px; }
+section:has(+ .meta) .linha:last-child { border-bottom: 0; }
+.meta .cima { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.meta h2 { margin: 0; } .meta small { color: var(--suave); font-size: 13px; white-space: nowrap; }
+.meta .situacao { margin-top: 10px; padding-left: 14px; position: relative; font-size: 15px; }
+.situacao::before { content: ""; position: absolute; left: 0; top: .5em; width: 6px; height: 6px; background: var(--verde); }
+.situacao.atencao::before { background: var(--alerta); } .situacao.ruim::before { background: var(--menos); }
+
 .botao { min-height: 46px; padding: 0 18px; border-radius: 8px; background: var(--capa); color: #fff; font-weight: 600; }
 .botao:active { background: #0c552e; }
 .botao.discreto { background: none; border: 1px solid var(--linha); font-weight: 500; }

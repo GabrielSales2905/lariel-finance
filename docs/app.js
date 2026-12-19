@@ -6,7 +6,7 @@
   var INTERVALO = 5 * 60 * 1000;
   var TRAVAR_APOS = 2 * 60 * 1000; // tempo fora do app até pedir a digital de novo
   var LUZ = { ruim: '#ff6b61', atencao: '#f0b541' };
-  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
+  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Como estão as metas?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
 
   var est = { db: null, hoje: '', origem: 'demo', quando: 0, erro: '', carregando: false, filtro: 'pagar', mes: '', conversa: [], pensando: false, aberto: false, autenticando: false, saiuEm: 0, avisoTrava: '', chat: false };
   var convite = null;
@@ -213,6 +213,24 @@
       blocos.length ? blocos : el('p', { classe: 'nota' }, 'Nada por aqui.')];
   }
 
+  // ---------- metas ----------
+  function telaMetas() {
+    var ms = LF.metas(est.db, est.hoje);
+    if (!ms.length) { return [el('h1', {}, 'Metas'), el('p', { classe: 'nota' }, 'Nenhuma meta na planilha ainda.')]; }
+    function total(campo) { return ms.reduce(function (t, m) { return t + m[campo]; }, 0); }
+    return [el('h1', {}, 'Metas'),
+      el('section', {}, linha('Já guardado', num(total('guardado'))), linha('Falta no total', grana(total('falta'))), linha('Depósitos previstos por mês', grana(total('porMes')))),
+      ms.map(function (m) {
+        var barra = el('i'), pct = Math.floor(m.parte * 100);
+        barra.style.width = m.parte * 100 + '%';
+        return el('section', { classe: 'meta' },
+          el('div', { classe: 'cima' }, el('h2', {}, m.nome), el('b', { classe: 'num' }, pct + '%')),
+          el('div', { classe: 'trilho', role: 'img', 'aria-label': pct + '% da meta' }, barra),
+          el('div', { classe: 'cima' }, el('span', {}, num(m.guardado), ' de ' + grana(m.alvo)), el('small', {}, m.prazo ? 'até ' + U.br(m.prazo) + '/' + m.prazo.slice(0, 4) : 'sem prazo')),
+          el('p', { classe: 'situacao ' + m.tom }, m.texto));
+      })];
+  }
+
   // ---------- DRE ----------
   function telaDre() {
     var db = est.db, h = est.hoje, ms = LF.meses(db, h), atual = U.mesDe(h);
@@ -385,7 +403,7 @@
   }
 
   // ---------- montagem ----------
-  var TELAS = { inicio: telaInicio, contas: telaContas, dre: telaDre };
+  var TELAS = { inicio: telaInicio, contas: telaContas, metas: telaMetas, dre: telaDre };
   function aba() { var h = location.hash.slice(1); return TELAS[h] ? h : 'inicio'; }
   function desenhar() {
     var a = aba(), t = $('tela');

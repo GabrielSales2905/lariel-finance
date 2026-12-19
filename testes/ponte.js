@@ -4,7 +4,7 @@ function post(o) { return JSON.parse(doPost({ postData: { contents: JSON.stringi
 try {
   FOLHAS.push(new Folha('Página1'));
   instalar();
-  igual('abas criadas', FOLHAS.map(function (f) { return f.nome; }).sort(), ['Configurações', 'Contas', 'DRE', 'Lançamentos', 'Leia-me', 'Plano de contas', 'Previsões'].sort());
+  igual('abas criadas', FOLHAS.map(function (f) { return f.nome; }).sort(), ['Configurações', 'Contas', 'DRE', 'Lançamentos', 'Leia-me', 'Metas', 'Plano de contas', 'Previsões'].sort());
   igual('volta para pt_BR', LOCAL, 'pt_BR');
   var antes = FOLHAS.length; instalar(); igual('instalar duas vezes não mexe', FOLHAS.length, antes);
   var G = PROPS.CHAVE_gabriel, C = PROPS.CHAVE_claude, h = hoje_();
@@ -22,6 +22,31 @@ try {
   igual('texto não vira fórmula', lerAba_('lancamentos').filter(function (l) { return l.id === 'T1'; })[0].descricao, "'=HACK()");
   var ruim = post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [{ id: 'T2', data: h, categoria: 'Mercado', valor: 1 }, { id: 'T3', data: '19/12', categoria: 'Nada', valor: 'x' }] });
   igual('lote com erro não grava nada', [ruim.erro, ruim.detalhes.length, lerAba_('lancamentos').some(function (l) { return l.id === 'T2'; })], ['linhas_invalidas', 3, false]);
+  // agenda
+  igual('agenda desligada não faz nada', [post({ acao: 'agenda', chave: C }).erro, Object.keys(AGENDAS).length], ['agenda_desligada', 0]);
+  ligarAgenda(); ligarAgenda();
+  var evs = function () { return Object.values(AGENDAS[PROPS.AGENDA_ID].ev); }, quer = LF.compromissos(LF.preparar(lerTudo_()), h, LF.util.mais(h, 60)).length;
+  igual('ligar duas vezes: uma agenda, um gatilho, nada repetido', [Object.keys(AGENDAS).length, GATILHOS.length, evs().length === quer, quer > 5], [1, 1, true, true]);
+  igual('aviso marcado como fictício', evs().every(function (e) { return / \(fictício\)$/.test(e.summary) && e.reminders.overrides.length === 2; }), true);
+  igual('receita não vira aviso', evs().filter(function (e) { return /Salário|Entregas/.test(e.summary); }).length, 0);
+  igual('celular não mexe na agenda', post({ acao: 'agenda', chave: G }).erro, 'acao_invalida');
+  Calendar.Events.insert({ summary: 'Meu' }, PROPS.AGENDA_ID);
+  var conta = { id: 'B1', data: h, descricao: 'Boleto teste', categoria: 'Mercado', valor: 30, pessoa: 'Casa', conta: 'Conta da Ana', vencimento: LF.util.mais(h, 3) };
+  var boleto = function () { return evs().filter(function (e) { return /Boleto teste/.test(e.summary); }).map(function (e) { return e.summary; }); };
+  post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [conta] });
+  igual('conta nova entra', [post({ acao: 'agenda', chave: C }).novos, boleto()], [1, ['Boleto teste: R$ 30,00 (fictício)']]);
+  var troca = function (v) { var l = lerAba_('lancamentos'); l.forEach(function (x) { if (x.id === 'B1') { Object.assign(x, v); } }); post({ acao: 'gravar', chave: C, aba: 'lancamentos', modo: 'substituir', linhas: l }); return post({ acao: 'agenda', chave: C }); };
+  igual('valor mudado corrige o aviso', [troca({ valor: 45 }).mudados, boleto()], [1, ['Boleto teste: R$ 45,00 (fictício)']]);
+  igual('conta paga some', [troca({ pago: h }).tirados, boleto()], [1, []]);
+  igual('evento da pessoa fica', evs().filter(function (e) { return e.summary === 'Meu'; }).length, 1);
+  delete AGENDAS[PROPS.AGENDA_ID]; atualizarAgenda(); igual('agenda apagada à mão é refeita', evs().length, quer);
+  desligarAgenda(); igual('desligar limpa tudo', [Object.keys(AGENDAS).length, GATILHOS.length, PROPS.AGENDA_ID === undefined], [0, 0, true]);
+  // metas
+  igual('depósito para meta que não existe', post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [{ id: 'T9', data: h, categoria: 'Mercado', valor: 1, meta: 'M99' }] }).erro, 'linhas_invalidas');
+  igual('meta sem valor é recusada', post({ acao: 'gravar', chave: C, aba: 'metas', linhas: [{ id: 'M8', nome: 'X' }] }).erro, 'linhas_invalidas');
+  SS.deleteSheet(SS.getSheetByName('Metas'));
+  igual('planilha antiga, sem a aba, continua lendo', post({ acao: 'dados', chave: G }).dados.metas, []);
+  igual('e ganha a aba ao gravar', [post({ acao: 'gravar', chave: C, aba: 'metas', linhas: [{ id: 'M1', nome: 'Carro', alvo: 100, guardado: 5, desde: h, prazo: h }] }).gravadas, lerAba_('metas')[0].nome, LOCAL], [1, 'Carro', 'pt_BR']);
   post({ acao: 'gravar', chave: C, aba: 'contas', modo: 'substituir', dadosReais: true, linhas: [{ conta: 'X', tipo: 'Conta', saldo: 5, saldoEm: h }] });
   igual('substituir troca tudo e tira a marca de fictício', [lerAba_('contas').length, lerTudo_().demo], [1, false]);
   igual('IA desligada sem chave', post({ acao: 'perguntar', chave: G, pergunta: 'oi' }).erro, 'ia_desligada');

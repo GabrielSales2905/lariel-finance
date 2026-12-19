@@ -1,6 +1,7 @@
 /**
  * Lariel Finance: ponte entre a planilha e o app.
- * A linha abaixo limita este script a ESTA planilha; ele não enxerga o resto do Drive.
+ * As permissões estão em appsscript.json: só ESTA planilha e só agendas criadas por este script.
+ * Ele não enxerga o resto do Drive nem os compromissos pessoais.
  * @OnlyCurrentDoc
  *
  * Como usar (uma vez só):
@@ -10,6 +11,7 @@
  *      Executar como: eu. Quem pode acessar: qualquer pessoa.
  *   4. Menu > 2. Links de acesso. Cole o endereço da implantação quando pedir.
  *   5. Opcional: Menu > 3. Ligar o robozinho, com a chave gratuita do Groq.
+ *   6. Opcional: Menu > 4. Ligar os avisos na agenda (só na conta de quem instala).
  * Quem não tem um código de acesso recebe só "acesso negado".
  */
 var FUSO = 'America/Sao_Paulo';
@@ -18,17 +20,20 @@ var MODELO_IA = 'openai/gpt-oss-120b';
 var LIMITE_IA_DIA = 80;
 
 var ABAS = {
-  lancamentos: { nome: 'Lançamentos', campos: ['id', 'data', 'descricao', 'categoria', 'valor', 'pessoa', 'conta', 'vencimento', 'pago', 'parcela', 'previsao'],
-    titulos: ['ID', 'Data', 'Descrição', 'Categoria', 'Valor', 'Pessoa', 'Conta', 'Vencimento', 'Pago em', 'Parcela', 'Previsão'], larguras: [70, 90, 230, 190, 100, 80, 130, 95, 95, 70, 75] },
-  previsoes: { nome: 'Previsões', campos: ['id', 'descricao', 'categoria', 'pessoa', 'valor', 'frequencia', 'dia', 'inicio', 'fim'],
-    titulos: ['ID', 'Descrição', 'Categoria', 'Pessoa', 'Valor', 'Frequência', 'Dia', 'Início', 'Fim'], larguras: [60, 230, 190, 80, 100, 100, 80, 95, 95] },
+  lancamentos: { nome: 'Lançamentos', campos: ['id', 'data', 'descricao', 'categoria', 'valor', 'pessoa', 'conta', 'vencimento', 'pago', 'parcela', 'previsao', 'meta'],
+    titulos: ['ID', 'Data', 'Descrição', 'Categoria', 'Valor', 'Pessoa', 'Conta', 'Vencimento', 'Pago em', 'Parcela', 'Previsão', 'Meta'], larguras: [70, 90, 230, 190, 100, 80, 130, 95, 95, 70, 75, 60] },
+  previsoes: { nome: 'Previsões', campos: ['id', 'descricao', 'categoria', 'pessoa', 'valor', 'frequencia', 'dia', 'inicio', 'fim', 'meta'],
+    titulos: ['ID', 'Descrição', 'Categoria', 'Pessoa', 'Valor', 'Frequência', 'Dia', 'Início', 'Fim', 'Meta'], larguras: [60, 230, 190, 80, 100, 100, 80, 95, 95, 60] },
   contas: { nome: 'Contas', campos: ['conta', 'tipo', 'pessoa', 'saldo', 'saldoEm'],
     titulos: ['Conta', 'Tipo', 'Pessoa', 'Saldo', 'Saldo na abertura do dia'], larguras: [170, 90, 90, 110, 180] },
+  metas: { nome: 'Metas', campos: ['id', 'nome', 'alvo', 'guardado', 'desde', 'prazo'],
+    titulos: ['ID', 'Meta', 'Valor da meta', 'Já guardado no início', 'Início', 'Prazo'], larguras: [60, 230, 120, 160, 95, 95] },
   plano: { nome: 'Plano de contas', campos: ['categoria', 'grupo', 'tipo', 'orcamento'],
     titulos: ['Categoria', 'Grupo na DRE', 'Tipo', 'Limite por mês'], larguras: [220, 160, 110, 120] }
 };
-var DATAS = { data: 1, vencimento: 1, pago: 1, inicio: 1, fim: 1, saldoEm: 1 };
-var VALORES = { valor: 1, saldo: 1, orcamento: 1 };
+var DATAS = { data: 1, vencimento: 1, pago: 1, inicio: 1, fim: 1, saldoEm: 1, desde: 1, prazo: 1 };
+var VALORES = { valor: 1, saldo: 1, orcamento: 1, alvo: 1, guardado: 1 };
+var AGENDA = { nome: 'Lariel Finance', dias: 60, hora: '09:00:00', fim: '09:15:00', cor: '10' };
 
 // ---------------------------------------------------------------- menu
 function onOpen() {
@@ -36,7 +41,9 @@ function onOpen() {
     .addItem('1. Instalar', 'instalar')
     .addItem('2. Links de acesso', 'mostrarAcessos')
     .addItem('3. Ligar o robozinho', 'ligarRobo')
+    .addItem('4. Ligar os avisos na agenda', 'ligarAgenda')
     .addSeparator()
+    .addItem('Desligar os avisos na agenda', 'desligarAgenda')
     .addItem('Refazer a aba DRE', 'montarDRE')
     .addItem('Cancelar links antigos e gerar novos', 'trocarTodosOsAcessos')
     .addToUi();
@@ -53,7 +60,7 @@ function instalar() {
   ss.setSpreadsheetTimeZone(FUSO);
   ss.setSpreadsheetLocale('en_US'); // fórmulas são gravadas em inglês; no fim a planilha volta para pt_BR
   var demo = gerarDemo(hoje_());
-  ['lancamentos', 'previsoes', 'contas', 'plano'].forEach(function (chave) {
+  ['lancamentos', 'previsoes', 'contas', 'metas', 'plano'].forEach(function (chave) {
     criarAba_(ss, chave);
     escrever_(ss, chave, demo[chave], 2);
   });
@@ -146,7 +153,7 @@ function montarDRE() {
 }
 
 function leiaMe_(ss) {
-  var s = ss.insertSheet('Leia-me', 0), t = [
+  var s = ss.getSheetByName('Leia-me') || ss.insertSheet('Leia-me', 0), t = [
     ['Lariel Finance'],
     ['Esta planilha é a base do app. O que mudar aqui aparece no celular na próxima atualização.'],
     [''],
@@ -156,6 +163,7 @@ function leiaMe_(ss) {
     ['Previsões: salários, entregas, aluguel e tudo que se repete. Frequência: Mensal, Semanal, Quinzenal, Anual ou Única. Dia: número (10), dia útil (5 útil) ou dia da semana (sex).'],
     ['Previsão (coluna em Lançamentos): o ID da previsão que aquele lançamento realizou. Evita contar duas vezes.'],
     ['Contas: o saldo é o do começo do dia informado ao lado. O app soma os movimentos pagos a partir dessa data.'],
+    ['Metas: valor, prazo e quanto já havia guardado no início. A coluna Meta em Lançamentos e Previsões leva o ID da meta que recebe o depósito. Retirada entra com valor negativo.'],
     ['Plano de contas: cada categoria, seu grupo na DRE e o limite do mês. Tipo: Receita, Despesa, Investimento ou Neutro (transferência e pagamento de fatura não são gasto).'],
     ['DRE: se criar uma categoria, rode a função montarDRE no Apps Script para ela aparecer.']];
   s.getRange(1, 1, t.length, 1).setValues(t).setWrap(true).setVerticalAlignment('top');
@@ -214,6 +222,7 @@ function doPost(e) {
     else if (p.acao === 'indicadores') { r = { ok: true, indicadores: LF.indicadores(LF.preparar(lerTudo_()), hoje_()) }; }
     else if (p.acao === 'perguntar') { r = perguntarIA_(String(p.pergunta || '').slice(0, 300)); }
     else if (p.acao === 'gravar' && quem === 'claude') { r = gravar_(p); }
+    else if (p.acao === 'agenda' && quem === 'claude') { r = PropertiesService.getScriptProperties().getProperty('AGENDA_ID') ? sincronizarAgenda_() : { ok: false, erro: 'agenda_desligada' }; }
     else { r = { ok: false, erro: 'acao_invalida' }; }
   } catch (x) {
     console.error(x);
@@ -247,13 +256,15 @@ function lerTudo_() {
   return {
     demo: LF.util.limpo(cfg['dados ficticios']) === 'sim',
     config: { familia: cfg.familia || 'Lariel', reserva: Number(cfg['reserva minima em conta']) || 0 },
-    plano: lerAba_('plano'), contas: lerAba_('contas'), previsoes: lerAba_('previsoes'), lancamentos: lerAba_('lancamentos')
+    plano: lerAba_('plano'), contas: lerAba_('contas'), previsoes: lerAba_('previsoes'), metas: lerAba_('metas'), lancamentos: lerAba_('lancamentos')
   };
 }
 function escrever_(ss, chave, linhas, aPartirDe) {
   if (!linhas.length) { return; }
   var a = ABAS[chave], s = ss.getSheetByName(a.nome), falta = aPartirDe + linhas.length - 1 - s.getMaxRows();
   if (falta > 0) { s.insertRowsAfter(s.getMaxRows(), falta + 50); }
+  s.getRange(1, 1, 1, a.titulos.length).setValues([a.titulos]);
+  cabecalho_(s, a.titulos.length);
   s.getRange(aPartirDe, 1, linhas.length, a.campos.length).setValues(linhas.map(function (o) {
     return a.campos.map(function (c) {
       var v = o[c] == null ? '' : o[c];
@@ -270,7 +281,8 @@ function gravar_(p) {
   var trava = LockService.getScriptLock();
   if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet(), cats = {}, erros = [];
+    var ss = SpreadsheetApp.getActiveSpreadsheet(), cats = {}, metas = {}, erros = [];
+    lerAba_('metas').forEach(function (m) { metas[m.id] = 1; });
     lerAba_('plano').forEach(function (c) { cats[LF.util.limpo(c.categoria)] = 1; });
     linhas.forEach(function (l, i) {
       a.campos.forEach(function (c) {
@@ -278,9 +290,15 @@ function gravar_(p) {
         if (VALORES[c] && l[c] !== '' && l[c] != null && !isFinite(l[c])) { erros.push('linha ' + (i + 1) + ': valor inválido'); }
       });
       if ((p.aba === 'lancamentos' || p.aba === 'previsoes') && !cats[LF.util.limpo(l.categoria)]) { erros.push('linha ' + (i + 1) + ': categoria fora do plano: ' + l.categoria); }
+      if (p.aba !== 'metas' && l.meta && !metas[l.meta]) { erros.push('linha ' + (i + 1) + ': meta que não existe: ' + l.meta); }
+      if (p.aba === 'metas' && !(l.id && l.nome && Number(l.alvo) > 0)) { erros.push('linha ' + (i + 1) + ': meta sem ID, nome ou valor'); }
       if (p.aba === 'lancamentos' && (!l.id || !l.data)) { erros.push('linha ' + (i + 1) + ': sem ID ou data'); }
     });
     if (erros.length) { return { ok: false, erro: 'linhas_invalidas', detalhes: erros.slice(0, 30) }; }
+    if (!ss.getSheetByName(a.nome)) { // planilha instalada antes de esta aba existir
+      var local = ss.getSpreadsheetLocale();
+      ss.setSpreadsheetLocale('en_US'); criarAba_(ss, p.aba); leiaMe_(ss); ss.setSpreadsheetLocale(local);
+    }
     var s = ss.getSheetByName(a.nome), novas = linhas, repetidas = 0;
     if (p.modo === 'substituir') {
       if (s.getLastRow() > 1) { s.getRange(2, 1, s.getLastRow() - 1, a.campos.length).clearContent(); }
@@ -299,6 +317,91 @@ function gravar_(p) {
     if (p.aba === 'plano') { montarDRE(); }
     return { ok: true, gravadas: novas.length, repetidas: repetidas };
   } finally { trava.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- avisos na agenda
+/*
+ * Agenda separada, só na conta de quem liga. A planilha manda: conta paga ou apagada some da agenda,
+ * valor mudado é corrigido. Eventos que a pessoa criar à mão nessa agenda não são tocados.
+ */
+function ligarAgenda() {
+  var r = sincronizarAgenda_(), ui = SpreadsheetApp.getUi();
+  if (!r.ok) { ui.alert('A planilha está ocupada. Tente de novo em um minuto.'); return; }
+  tirarGatilho_();
+  ScriptApp.newTrigger('atualizarAgenda').timeBased().everyDays(1).atHour(6).inTimezone(FUSO).create();
+  ui.alert('Avisos ligados. ' + r.total + ' compromissos na agenda "' + AGENDA.nome + '". Ela se atualiza sozinha todo dia de manhã.');
+}
+function desligarAgenda() {
+  var ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties(), id = props.getProperty('AGENDA_ID');
+  if (!id) { ui.alert('Os avisos já estão desligados.'); return; }
+  if (ui.alert('Desligar os avisos e apagar a agenda "' + AGENDA.nome + '"?', ui.ButtonSet.YES_NO) !== ui.Button.YES) { return; }
+  tirarGatilho_();
+  try { Calendar.Calendars.remove(id); } catch (e) { if (!sumiu_(e)) { throw e; } }
+  props.deleteProperty('AGENDA_ID');
+  ui.alert('Avisos desligados.');
+}
+function tirarGatilho_() {
+  ScriptApp.getProjectTriggers().forEach(function (g) { if (g.getHandlerFunction() === 'atualizarAgenda') { ScriptApp.deleteTrigger(g); } });
+}
+/** Roda sozinha todo dia. */
+function atualizarAgenda() { if (PropertiesService.getScriptProperties().getProperty('AGENDA_ID')) { sincronizarAgenda_(); } }
+function sumiu_(e) { return /not found|notFound|has been deleted/i.test(String(e && e.message)); }
+
+function eventosDesejados_() {
+  var b = lerTudo_(), db = LF.preparar(b), hoje = hoje_(), vistos = {};
+  return LF.compromissos(db, hoje, LF.util.mais(hoje, AGENDA.dias)).map(function (i) {
+    var k = i.data + '|' + LF.util.limpo(i.descricao).slice(0, 80);
+    vistos[k] = (vistos[k] || 0) + 1;
+    var det = i.itens ? i.itens.length + (i.itens.length === 1 ? ' compra' : ' compras') + ' na fatura até agora.'
+      : i.categoria + (i.parcela ? ', parcela ' + i.parcela : '') + (i.previsto ? '. Valor previsto.' : '.');
+    return {
+      chave: k + '|' + vistos[k], data: i.data,
+      titulo: (i.descricao + ': ' + LF.util.grana(i.valor)).replace(/\u00a0/g, ' ') + (b.demo ? ' (fictício)' : ''),
+      texto: det + '\n' + ENDERECO_APP
+    };
+  });
+}
+function sincronizarAgenda_() {
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
+  try {
+    var props = PropertiesService.getScriptProperties(), id = props.getProperty('AGENDA_ID'), atuais = null, n = { ok: true, total: 0, novos: 0, mudados: 0, tirados: 0 };
+    if (id) { try { atuais = listarEventos_(id); } catch (e) { if (!sumiu_(e)) { throw e; } } }
+    if (!atuais) {
+      id = Calendar.Calendars.insert({ summary: AGENDA.nome, description: 'Vencimentos e compromissos da planilha Lariel Finance.', timeZone: FUSO }).id;
+      props.setProperty('AGENDA_ID', id); atuais = {};
+    }
+    eventosDesejados_().forEach(function (d) {
+      var tem = atuais[d.chave];
+      n.total++; delete atuais[d.chave];
+      if (tem && tem.summary === d.titulo && tem.description === d.texto) { return; }
+      if (tem) { Calendar.Events.patch({ summary: d.titulo, description: d.texto }, id, tem.id); n.mudados++; return; }
+      Calendar.Events.insert({
+        summary: d.titulo, description: d.texto, colorId: AGENDA.cor, transparency: 'transparent',
+        start: { dateTime: d.data + 'T' + AGENDA.hora, timeZone: FUSO }, end: { dateTime: d.data + 'T' + AGENDA.fim, timeZone: FUSO },
+        // avisa na véspera e no dia, às 9h
+        reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 1440 }, { method: 'popup', minutes: 0 }] },
+        extendedProperties: { private: { lariel: d.chave } }
+      }, id);
+      n.novos++;
+    });
+    Object.keys(atuais).forEach(function (k) { Calendar.Events.remove(id, atuais[k].id); n.tirados++; });
+    return n;
+  } finally { trava.releaseLock(); }
+}
+function listarEventos_(id) {
+  var r = {}, pagina;
+  do {
+    var o = { maxResults: 250, showDeleted: false };
+    if (pagina) { o.pageToken = pagina; }
+    var x = Calendar.Events.list(id, o);
+    (x.items || []).forEach(function (e) {
+      var k = e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.lariel;
+      if (k) { r[r[k] ? k + '|repetido|' + e.id : k] = e; }
+    });
+    pagina = x.nextPageToken;
+  } while (pagina);
+  return r;
 }
 
 // ---------------------------------------------------------------- robozinho (Groq)

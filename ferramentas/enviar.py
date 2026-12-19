@@ -1,9 +1,12 @@
 """Envia linhas para a planilha do Lariel Finance. Só biblioteca padrão.
 
   python ferramentas/enviar.py ler
+  python ferramentas/enviar.py copia dados/copia.json
+  python ferramentas/enviar.py agenda
   python ferramentas/enviar.py gravar lancamentos dados/arquivo.json [--substituir] [--dados-reais] [--valer]
 
 Sem --valer, só mostra o que faria. O código de acesso fica em .acesso (fora do Git).
+Depois de gravar, a agenda do Gabriel é atualizada junto, se estiver ligada.
 Reenviar o mesmo arquivo não duplica: a ponte ignora IDs que já existem.
 """
 import argparse
@@ -36,8 +39,10 @@ def main() -> None:
     a = argparse.ArgumentParser()
     sub = a.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ler")
+    sub.add_parser("agenda")
+    sub.add_parser("copia").add_argument("arquivo", type=Path)
     g = sub.add_parser("gravar")
-    g.add_argument("aba", choices=["lancamentos", "previsoes", "contas", "plano"])
+    g.add_argument("aba", choices=["lancamentos", "previsoes", "contas", "metas", "plano"])
     g.add_argument("arquivo", type=Path)
     g.add_argument("--substituir", action="store_true")
     g.add_argument("--dados-reais", action="store_true")
@@ -45,6 +50,13 @@ def main() -> None:
     o = a.parse_args()
     if o.cmd == "ler":
         r = chamar({"acao": "indicadores"})
+    elif o.cmd == "agenda":
+        r = chamar({"acao": "agenda"})
+    elif o.cmd == "copia":
+        r = chamar({"acao": "dados"})
+        if r.get("ok"):
+            o.arquivo.write_text(json.dumps(r["dados"], ensure_ascii=False, indent=1), encoding="utf-8")
+            r = {"ok": True, "arquivo": str(o.arquivo)}
     else:
         linhas = json.loads(o.arquivo.read_text(encoding="utf-8"))
         print(f"{len(linhas)} linhas para {o.aba}, modo {'substituir' if o.substituir else 'acrescentar'}")
@@ -53,6 +65,8 @@ def main() -> None:
             return
         r = chamar({"acao": "gravar", "aba": o.aba, "linhas": linhas, "dadosReais": o.dados_reais,
                     "modo": "substituir" if o.substituir else "acrescentar"})
+        if r.get("ok"):
+            r["agenda"] = chamar({"acao": "agenda"})
     print(json.dumps(r, ensure_ascii=False, indent=2))
     if not r.get("ok"):
         sys.exit(1)

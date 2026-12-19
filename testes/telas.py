@@ -45,7 +45,7 @@ with sync_playwright() as p:
     g.goto(BASE)
     g.wait_for_selector(".heroi")
     ok("demonstração abre sem trava", not g.is_visible("#trava"))
-    ok("sem aba do robô", g.locator(".abas a").count() == 3)
+    ok("quatro abas, sem a do robô", g.locator(".abas a").count() == 4)
     ok("nada passa da largura", g.evaluate("document.documentElement.scrollWidth") == 360)
     foto("1_inicio")
     bruto = g.evaluate("() => { const d = gerarDemo(new Date().toLocaleDateString('sv')); d.demo = false; return d; }")
@@ -62,10 +62,10 @@ with sync_playwright() as p:
     ok("nova conversa limpa", g.locator("#chat .minha").count() == 0)
     g.go_back()
     ok("voltar do Android fecha o chat", not g.is_visible("#chat") and g.is_visible(".heroi"))
-    for aba in ("contas", "dre"):
+    for aba in ("contas", "metas", "dre"):
         g.click(f'.abas a[href="#{aba}"]')
         ok(f"tela {aba}", g.is_visible("main h1") and g.evaluate("document.documentElement.scrollWidth") == 360)
-    foto("4_dre")
+        foto("4_" + aba)
 
     # trava
     def google(r):

@@ -95,6 +95,33 @@ tem('saldo', 'qual o saldo?', 'R$ 849,45');
 tem('fechar o mês', 'quanto vai sobrar no fim do mês?', 'R$ 959,45');
 igual('fora do assunto vai para a IA', r('me dá uma dica para economizar'), null);
 
+// metas: hoje é 19/12/2026
+function comMeta(meta, prevs, lancs) {
+  var b = base(); b.metas = [Object.assign({ id: 'M', nome: 'Viagem de férias', alvo: 1000, guardado: 100, desde: '2026-11-01', prazo: '2027-03-31' }, meta)];
+  (prevs || []).forEach(function (v, i) { b.previsoes.push({ id: 'G' + i, descricao: 'Guardar', categoria: 'Reserva', pessoa: 'Casa', valor: v, frequencia: 'Mensal', dia: '10', inicio: '2026-11-01', meta: 'M' }); });
+  (lancs || []).forEach(function (l, i) { b.lancamentos.push({ id: 'g' + i, data: l[0], descricao: 'Guardar', categoria: 'Reserva', pessoa: 'Casa', conta: 'Banco', valor: l[1], pago: l[2] === undefined ? l[0] : l[2], previsao: l[3] || '', meta: 'M' }); });
+  return LF.preparar(b);
+}
+function umaMeta(d) { var x = LF.metas(d, HOJE)[0]; return [x.situacao, x.guardado / 100, x.falta / 100, x.chegaEm, x.precisaPorMes / 100]; }
+var dep = [['2026-11-10', 200, undefined, 'G0'], ['2026-12-10', 200, undefined, 'G0']];
+// 100 + 400 = 500; faltam 500; 10/01, 10/02 e 10/03 a 200 chegam a 1100 em março
+igual('meta no ritmo', umaMeta(comMeta({}, [200], dep)), ['no_ritmo', 500, 500, '2027-03-10', 167]);
+// prazo em fevereiro: só 2 depósitos, precisa de 250
+igual('meta atrasada diz quanto guardar', umaMeta(comMeta({ prazo: '2027-02-28' }, [200], dep)), ['atrasada', 500, 500, '2027-03-10', 250]);
+igual('meta sem depósito previsto', umaMeta(comMeta({})), ['sem_plano', 100, 900, '', 300]);
+igual('meta alcançada', umaMeta(comMeta({ guardado: 600 }, [200], dep)), ['concluida', 1000, 0, '', 0]);
+igual('prazo vencido', umaMeta(comMeta({ prazo: '2026-12-01' }, [200], dep))[0], 'vencida');
+igual('retirada diminui o guardado', umaMeta(comMeta({}, [], [['2026-12-01', 200], ['2026-12-15', -50]]))[1], 250);
+igual('depósito antes do início não conta de novo', umaMeta(comMeta({}, [], [['2026-10-10', 200]]))[1], 100);
+igual('depósito marcado e ainda não feito', umaMeta(comMeta({}, [], [['2026-12-28', 900, '']])), ['no_ritmo', 100, 900, '2026-12-28', 900]);
+igual('meta sem prazo', umaMeta(comMeta({ prazo: '' }, [200], dep)), ['no_ritmo', 500, 500, '2027-03-10', 0]);
+var dbm = comMeta({}, [200], dep);
+tem('pergunta da meta pelo nome', 'quanto falta pra viagem?', 'faltam R$ 500,00', dbm);
+tem('todas as metas', 'como estão as metas?', 'Viagem de férias (50%)', dbm);
+tem('gasto com viagem não é meta', 'quanto gastamos com viagem?', 'vocês gastaram', dbm);
+tem('conta que falta não é meta', 'quais contas faltam?', 'Aluguel', dbm);
+igual('compromissos: só o que sai', LF.compromissos(dbm, HOJE, '2027-01-12').map(function (c) { return c.data + ' ' + c.descricao + ' ' + c.valor / 100; }), ['2026-12-22 Aluguel 900', '2026-12-26 Fatura Cartão X 300', '2027-01-10 Guardar 200']);
+
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));
 igual('IA não recebe nomes nem descrições', ['Banco', 'Loja', 'Beto', 'Ana', 'Pix', 'Cartão X'].filter(function (t) { return ia.indexOf(t) >= 0; }), []);
@@ -105,6 +132,8 @@ for (var k = 0; k < 400; k++) {
   var h = U.mais('2026-12-01', k), dm = LF.preparar(gerarDemo(h));
   try {
     LF.indicadores(dm, h); LF.recados(dm, h);
+    var sit = LF.metas(dm, h).map(function (x) { return x.situacao; }).join();
+    if (sit !== 'atrasada,no_ritmo,sem_plano') { ruins.push(h + ' metas ' + sit); }
     var mm = LF.mesAtual(dm, h);
     if (dm.avisos.length || mm.saldo !== 210545 || mm.atrasadas) { ruins.push(h + ' atrasadas ' + mm.atrasadas + ' saldo ' + mm.saldo); }
   } catch (e) { ruins.push(h + ' ' + e.message); }

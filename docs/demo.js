@@ -26,16 +26,17 @@ function gerarDemo(hoje) {
     ['P13', 'Internet', 'Contas da casa', 'Casa', 110, 'Mensal', '22'],
     ['P14', 'Financiamento da moto', 'Empréstimos', 'Beto', 420, 'Mensal', '25'],
     ['P15', 'Curso online', 'Educação', 'Ana', 160, 'Mensal', '27'],
-    ['P16', 'Guardar para a reserva', 'Reserva e investimentos', 'Casa', 300, 'Mensal', '29']
+    ['P16', 'Guardar para a reserva', 'Reserva e investimentos', 'Casa', 300, 'Mensal', '29', 'M1'],
+    ['P17', 'Guardar para a viagem', 'Reserva e investimentos', 'Casa', 250, 'Mensal', '12', 'M2']
   ].map(function (p) {
-    return { id: p[0], descricao: p[1], categoria: p[2], pessoa: p[3], valor: p[4], frequencia: p[5], dia: p[6], inicio: inicio, fim: '' };
+    return { id: p[0], descricao: p[1], categoria: p[2], pessoa: p[3], valor: p[4], frequencia: p[5], dia: p[6], inicio: inicio, fim: '', meta: p[7] || '' };
   });
 
-  function poe(data, descricao, categoria, valor, pessoa, conta, venc, pago, parcela, prev) {
+  function poe(data, descricao, categoria, valor, pessoa, conta, venc, pago, parcela, prev, meta) {
     n++;
     lanc.push({
       id: 'D' + ('000' + n).slice(-4), data: data, descricao: descricao, categoria: categoria, valor: Math.round(valor * 100) / 100,
-      pessoa: pessoa, conta: conta, vencimento: venc || data, pago: pago || '', parcela: parcela || '', previsao: prev || ''
+      pessoa: pessoa, conta: conta, vencimento: venc || data, pago: pago || '', parcela: parcela || '', previsao: prev || '', meta: meta || ''
     });
   }
   // variação sempre igual para o mesmo mês: o número não muda a cada abertura
@@ -54,7 +55,7 @@ function gerarDemo(hoje) {
       var fimJanela = u.fimDoMes(m) < hoje ? u.fimDoMes(m) : hoje;
       LF.datasDaPrevisao({ frequencia: u.limpo(p.frequencia), dia: u.limpo(p.dia), inicio: '', fim: '' }, m + '-01', fimJanela).forEach(function (d, k) {
         var fixo = p.frequencia === 'Mensal' && p.categoria !== 'Contas da casa';
-        poe(d, p.descricao, p.categoria, p.valor * (fixo ? 1 : varia(i + k, 3)), p.pessoa, p.pessoa === 'Ana' ? 'Conta da Ana' : 'Conta do Beto', d, d, '', p.id);
+        poe(d, p.descricao, p.categoria, p.valor * (fixo ? 1 : varia(i + k, 3)), p.pessoa, p.pessoa === 'Ana' ? 'Conta da Ana' : 'Conta do Beto', d, d, '', p.id, p.meta);
       });
     });
     [[4, 'Supermercado', 'Mercado', 285, 'Casa'], [11, 'Supermercado', 'Mercado', 240, 'Casa'], [18, 'Supermercado', 'Mercado', 310, 'Casa'], [25, 'Feira e açougue', 'Mercado', 175, 'Casa'],
@@ -79,8 +80,14 @@ function gerarDemo(hoje) {
     cartao(dia(mp, 7), 'Geladeira', 'Compras pessoais', 189.9, 'Casa', q + '/6', v);
   }
 
+  function prazo(n) { return u.fimDoMes(u.mesMais(atual, n)); }
+  var metas = [
+    { id: 'M1', nome: 'Reserva de emergência', alvo: 9000, guardado: 2400, desde: inicio, prazo: prazo(12) },
+    { id: 'M2', nome: 'Viagem de férias', alvo: 3500, guardado: 900, desde: inicio, prazo: prazo(7) },
+    { id: 'M3', nome: 'Celular novo', alvo: 1500, guardado: 400, desde: inicio, prazo: prazo(5) }];
+
   return {
-    demo: true,
+    demo: true, metas: metas,
     config: { familia: 'Lariel', reserva: 300 },
     plano: plano, previsoes: previsoes, lancamentos: lanc.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; }),
     contas: [

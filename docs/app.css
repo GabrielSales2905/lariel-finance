@@ -40,8 +40,22 @@ h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
 .placa { background: var(--placa); border-top: 3px solid var(--capa); padding: 18px; clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%); }
 .heroi .valor { font-size: clamp(44px, 14.5vw, 62px); font-weight: 600; line-height: 1.1; margin: 4px 0 6px; white-space: nowrap; }
 .heroi .titulo { font-size: 17px; font-weight: 500; padding-right: 16px; }
-.conclusao { display: flex; gap: 10px; align-items: baseline; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--linha); }
-.conclusao b { font-weight: 600; }
+.placa.heroi { margin-bottom: 10px; }
+.cartoes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 26px; }
+.cartao { display: flex; flex-direction: column; min-width: 0; background: var(--placa); border-top: 3px solid var(--capa); padding: 14px; text-decoration: none; }
+.cartao:active { background: var(--placa2); }
+.cartao .titulo { font-size: 14px; font-weight: 500; }
+.cartao > b { font-size: clamp(22px, 7vw, 30px); font-weight: 600; line-height: 1.25; margin-top: 4px; }
+.cartao .palavra { font-size: 14px; font-weight: 600; }
+.cartao small { color: var(--suave); font-size: 13px; line-height: 1.35; margin-top: 4px; }
+.largo { grid-column: 1 / -1; }
+.tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; font-size: 13px; color: var(--suave); }
+.tres > span { border-left: 2px solid var(--linha); padding-left: 10px; }
+.tres b { display: block; font-size: clamp(16px, 4.700vw, 20px); font-weight: 600; } .tres small { display: block; margin: 0; }
+.mesprev { margin-bottom: 14px; } .mesprev h2 { margin: 0; }
+.mesprev .resultado { margin: 2px 0 8px; } .mesprev .resultado b { font-size: 22px; font-weight: 600; }
+.mesprev details { margin-bottom: -8px; } .mesprev .situacao { padding-left: 14px; position: relative; font-size: 15px; margin-top: 4px; }
+.fecha { margin-bottom: 18px; }
 
 .lista { list-style: none; padding: 0; }
 .lista > li, .linha { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 11px 0; border-bottom: 1px solid var(--linha); }

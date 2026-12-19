@@ -128,22 +128,27 @@ var LF = (function () {
       });
     });
     oc.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    // textos e datas são preparados uma vez só: esta comparação roda milhares de vezes por tela
+    function chave(x) { return { x: x, cat: limpo(x.categoria), pes: limpo(x.pessoa), des: limpo(x.descricao) }; }
+    var cedo = mais(de, -2 * folga), tarde = mais(ate, 2 * folga);
+    var perto = db.lancamentos.filter(function (l) { return l.vencimento >= cedo && l.vencimento <= tarde; })
+      .map(function (l) { var k = chave(l); k.dia = utc(l.vencimento) / 86400000; return k; });
+    var chaves = db.previsoes.map(chave);
+    oc.forEach(function (o) { o.dia = utc(o.data) / 86400000; o.chave = chaves[db.previsoes.indexOf(o.previsao)]; });
     function passo(serve) {
       oc.forEach(function (o) {
         if (o.lancamento) { return; }
         var jan = JANELA[o.previsao.frequencia] || 30, melhor = null, dist = jan + 1;
-        db.lancamentos.forEach(function (l, i) {
-          if (usados[i] || !serve(o.previsao, l)) { return; }
-          var x = Math.abs(dif(o.data, l.vencimento));
-          if (x < dist) { dist = x; melhor = i; }
+        perto.forEach(function (l, i) {
+          var x = Math.abs(o.dia - l.dia);
+          if (x < dist && !usados[i] && serve(o.chave, l)) { dist = x; melhor = i; }
         });
-        if (melhor !== null) { usados[melhor] = true; o.lancamento = db.lancamentos[melhor]; }
+        if (melhor !== null) { usados[melhor] = true; o.lancamento = perto[melhor].x; }
       });
     }
-    passo(function (p, l) { return l.previsao && l.previsao === p.id; });
+    passo(function (p, l) { return l.x.previsao && l.x.previsao === p.x.id; });
     passo(function (p, l) {
-      if (l.previsao || limpo(l.categoria) !== limpo(p.categoria) || limpo(l.pessoa) !== limpo(p.pessoa)) { return false; }
-      return p.tipo === 'receita' || limpo(l.descricao) === limpo(p.descricao);
+      return !l.x.previsao && l.cat === p.cat && l.pes === p.pes && (p.x.tipo === 'receita' || l.des === p.des);
     });
     return oc.filter(function (o) { return o.data >= de && o.data <= ate; });
   }
@@ -261,7 +266,7 @@ var LF = (function () {
     var valor = Math.max(0, Math.floor(Math.min(porDia * n, teto) / 100) * 100);
     return {
       ate: domingo, dias: n, valor: valor, porDia: Math.max(0, Math.floor(Math.min(porDia, teto) / 100) * 100),
-      livre30: livre, aperto: pr.menor, limitadoPeloAperto: teto < porDia * n, projecao: pr
+      falta: Math.max(0, -Math.min(livre, teto)), livre30: livre, aperto: pr.menor, limitadoPeloAperto: teto < porDia * n, projecao: pr
     };
   }
 
@@ -398,6 +403,70 @@ var LF = (function () {
     });
   }
 
+  // ---------- próximos meses ----------
+  /*
+   * Gasto do dia a dia num mês típico: a mediana dos últimos 3 meses fechados, por categoria.
+   * Mediana, e não média, para um conserto fora do comum não virar rotina.
+   * Fica de fora o que já é contado à parte: conta prevista e compra parcelada.
+   */
+  function diaADia(db, hoje) {
+    var atual = mesDe(hoje), ms = meses(db, hoje).filter(function (m) { return m < atual; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length };
+    casar(db, (ms[0] || atual) + '-01', fimDoMes(atual)).forEach(function (o) { if (o.lancamento) { fixos.push(o.lancamento); } });
+    db.lancamentos.forEach(function (l) {
+      if (l.tipo !== 'despesa' || l.parcela || l.previsao || fixos.indexOf(l) >= 0) { return; }
+      var m = r.doMes[mesDe(l.data)] = r.doMes[mesDe(l.data)] || {};
+      m[l.categoria] = (m[l.categoria] || 0) + l.valor;
+    });
+    if (!ms.length) { // sem histórico, vale o limite do plano de contas
+      var prevista = {};
+      db.previsoes.forEach(function (p) { prevista[limpo(p.categoria)] = 1; });
+      db.plano.forEach(function (p) { if (p.tipo === 'despesa' && p.orcamento && !prevista[limpo(p.categoria)]) { r.tipico[p.categoria] = p.orcamento; } });
+      return r;
+    }
+    var cats = {};
+    ms.forEach(function (m) { Object.keys(r.doMes[m] || {}).forEach(function (c) { cats[c] = 1; }); });
+    Object.keys(cats).forEach(function (c) {
+      var v = ms.map(function (m) { return (r.doMes[m] || {})[c] || 0; }).sort(function (a, b) { return a - b; }), k = v.length >> 1;
+      var x = v.length % 2 ? v[k] : Math.round((v[k - 1] + v[k]) / 2);
+      if (x > 0) { r.tipico[c] = x; }
+    });
+    return r;
+  }
+  /*
+   * Mês atual e os n seguintes. Resultado = receitas previstas - contas e parcelas - dia a dia estimado.
+   * No saldo, o dia a dia sai um pouco por dia, mesmo se for no cartão: erra para o lado seguro.
+   */
+  function previsao(db, hoje, n) {
+    var atual = mesDe(hoje), ultimo = mesMais(atual, n || 3), dd = diaADia(db, hoje), pr = projetar(db, hoje, fimDoMes(ultimo)), lista = [], porMes = {};
+    for (var m = atual; m <= ultimo; m = mesMais(m, 1)) {
+      var d = dre(db, m, hoje), ja = dd.doMes[m] || {}, est = {}, total = 0;
+      Object.keys(dd.tipico).forEach(function (c) { var x = Math.max(0, dd.tipico[c] - (ja[c] || 0)); if (x) { est[c] = x; total += x; } });
+      var cats = [];
+      d.grupos.forEach(function (g) {
+        g.categorias.forEach(function (c) {
+          var e = est[c.nome] || 0;
+          if (c.previsto || e) { cats.push({ nome: c.nome, tipo: g.tipo, valor: c.previsto + e, estimado: e }); }
+        });
+      });
+      porMes[m] = { mes: m, receitas: d.previsto.receitas, contas: d.previsto.despesas, diaADia: total, resultado: d.previsto.resultado - total, guardado: d.previsto.guardado,
+        saldoFim: 0, menor: null, categorias: cats, dias: m === atual ? dif(hoje, fimDoMes(m)) + 1 : ultimoDia(m) };
+      lista.push(porMes[m]);
+    }
+    var gasto = 0, k = 0, mes = '', menor = null, negativo = '';
+    var dias = pr.dias.map(function (x) {
+      var pm = porMes[mesDe(x.data)];
+      if (pm.mes !== mes) { if (mes) { gasto += porMes[mes].diaADia; } mes = pm.mes; k = 0; }
+      k++;
+      var y = { data: x.data, movimento: x.movimento, saldo: x.saldo - gasto - Math.round(pm.diaADia * k / pm.dias) };
+      pm.saldoFim = y.saldo;
+      if (!pm.menor || y.saldo < pm.menor.saldo) { pm.menor = { data: y.data, saldo: y.saldo }; }
+      if (!menor || y.saldo < menor.saldo) { menor = { data: y.data, saldo: y.saldo }; }
+      if (y.saldo < 0 && !negativo) { negativo = y.data; }
+      return y;
+    });
+    return { atual: lista[0], meses: lista.slice(1), dias: dias, menor: menor, negativoEm: negativo, historico: dd.meses };
+  }
+
   // ---------- avisos automáticos ----------
   function recados(db, hoje) {
     var r = [], m = mesAtual(db, hoje), s = semana(db, hoje), mes = mesDe(hoje), ant = mesMais(mes, -1);
@@ -407,6 +476,10 @@ var LF = (function () {
       r.push({ tom: 'ruim', texto: 'As contas deste mês cabem, mas o saldo fica negativo em ' + br(s.projecao.negativoEm) + '.' });
     } else if (s.aperto.saldo < db.config.reserva) {
       r.push({ tom: 'atencao', texto: 'O dia mais apertado é ' + br(s.aperto.data) + ', com ' + grana(s.aperto.saldo, true) + ' na conta, abaixo da reserva de vocês.' });
+    }
+    var ruins = previsao(db, hoje, 3).meses.filter(function (x) { return x.resultado < 0; });
+    if (ruins.length) {
+      r.push({ tom: 'atencao', texto: 'Pela previsão, ' + ruins.map(function (x) { return nomeMes(x.mes); }).join(', ').replace(/, ([^,]*)$/, ' e $1') + (ruins.length > 1 ? ' devem fechar' : ' deve fechar') + ' no vermelho.' });
     }
     if (m.atrasadas > 0) {
       r.push({ tom: 'ruim', texto: 'Tem ' + grana(m.atrasadas) + ' em contas vencidas sem pagamento registrado.' });
@@ -484,6 +557,13 @@ var LF = (function () {
         return ok('Dá, mas aperta. Em ' + br(s0.aperto.data) + ' vocês ficariam com ' + grana(resta) + ', abaixo da reserva de ' + grana(db.config.reserva) + '.', 'atencao');
       }
       return ok('Melhor esperar. Com esse gasto, faltariam ' + grana(-resta) + ' em ' + br(s0.aperto.data) + '.', 'ruim');
+    }
+
+    if (/previs|proximos (\d |tres )?meses|mes que vem|proximo mes/.test(q) && !/\b(contas?|boletos?|faturas?)\b|receber/.test(q)) {
+      var pv = previsao(db, hoje, 3), quais = /mes que vem|proximo mes/.test(q) ? pv.meses.slice(0, 1) : pv.meses;
+      return ok('Pela previsão:\n' + quais.map(function (x) {
+        return nomeMes(x.mes) + ': ' + (x.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x.resultado), true) + ', com ' + grana(x.saldoFim, true) + ' na conta no fim';
+      }).join('\n') + '\nJá conta o gasto típico do dia a dia.', quais.some(function (x) { return x.resultado < 0 || x.saldoFim < 0; }) ? 'atencao' : 'bom');
     }
 
     if (/\bmetas?\b/.test(q) || (/falta|quando|guard|junt|cheg/.test(q) && !/gast|\b(contas?|boletos?|faturas?)\b/.test(q))) {
@@ -569,9 +649,12 @@ var LF = (function () {
     return {
       versao: 1, data: hoje, mes: m.mes,
       caixa: { saldo: r(m.saldo), aReceber: r(m.aReceber), aPagar: r(m.aPagar), fimDoMes: r(m.noFim), contasCobertas: m.cobre, negativoEm: m.negativoEm || null },
-      semana: { ate: s.ate, podeGastar: r(s.valor), porDia: r(s.porDia) },
+      semana: { ate: s.ate, podeGastar: r(s.valor), porDia: r(s.porDia), falta: r(s.falta) },
       resultado: { realizado: r(d.realizado.resultado), previsto: r(d.previsto.resultado), receitas: r(d.previsto.receitas), despesas: r(d.previsto.despesas) },
       recados: recados(db, hoje),
+      previsao: previsao(db, hoje, 3).meses.map(function (x) {
+        return { mes: x.mes, receitas: r(x.receitas), contas: r(x.contas), diaADia: r(x.diaADia), resultado: r(x.resultado), guardado: r(x.guardado), saldoFim: r(x.saldoFim) };
+      }),
       metas: metas(db, hoje).map(function (x) {
         return { nome: x.nome, alvo: r(x.alvo), guardado: r(x.guardado), falta: r(x.falta), prazo: x.prazo || null, chegaEm: x.chegaEm || null, situacao: x.situacao };
       })
@@ -599,7 +682,7 @@ var LF = (function () {
     preparar: preparar, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
     pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
-    compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
+    diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
     util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };
 })();

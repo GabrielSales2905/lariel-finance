@@ -6,7 +6,7 @@
   var INTERVALO = 5 * 60 * 1000;
   var TRAVAR_APOS = 2 * 60 * 1000; // tempo fora do app até pedir a digital de novo
   var LUZ = { ruim: '#ff6b61', atencao: '#f0b541' };
-  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Como estão as metas?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
+  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Como ficam os próximos 3 meses?', 'Como estão as metas?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
 
   var est = { db: null, hoje: '', origem: 'demo', quando: 0, erro: '', carregando: false, filtro: 'pagar', mes: '', conversa: [], pensando: false, aberto: false, autenticando: false, saiuEm: 0, avisoTrava: '', chat: false };
   var convite = null;
@@ -105,31 +105,39 @@
   // ---------- início ----------
   function telaInicio() {
     var db = est.db, h = est.hoje, m = LF.mesAtual(db, h), s = LF.semana(db, h), rec = LF.recados(db, h), mes = U.nomeMes(m.mes), fim = U.br(m.fim);
-    var frase = m.cobre ? ['As contas de ' + mes + ' cabem.', ' Sobram ', num(m.noFim), ' em ' + fim + ', antes dos gastos do dia a dia.']
-      : m.noFim >= 0 ? ['Aperta em ' + U.br(m.negativoEm) + '.', ' O saldo fica negativo antes de entrar mais dinheiro.']
-        : ['As contas de ' + mes + ' não cabem.', ' Faltam ', num(m.noFim), ' até ' + fim + '.'];
+    var feito = LF.dre(db, m.mes, h).realizado, pv = LF.previsao(db, h, 3), falta = s.falta > 0;
+    var cabe = m.aPagar === 0 ? 'Tudo pago até ' + fim + '.' : m.cobre ? 'Cabe no saldo.' : m.noFim >= 0 ? 'Aperta em ' + U.br(m.negativoEm) + ': o saldo fica negativo.' : 'Não cabe: faltam ' + grana(-m.noFim, true) + '.';
     var prox = LF.agruparFaturas(LF.emAberto(db, h, U.mais(h, 30)).filter(function (i) { return !i.entrada; })).slice(0, 4);
     return [
       convite && el('div', { classe: 'instalar' }, el('span', {}, 'Deixe o app na tela inicial do celular.'), el('button', { classe: 'botao', aoTocar: instalar }, 'Instalar')),
       el('section', { classe: 'placa heroi' },
-        el('p', { classe: 'titulo' }, s.dias === 1 ? 'Dá para gastar hoje' : 'Dá para gastar até domingo'),
-        el('p', { classe: 'valor ' + (s.valor > 0 ? 'mais' : 'menos') }, grana(s.valor, true)),
-        el('p', { classe: 'nota' }, 'Inclui mercado, gasolina e lazer. As contas dos próximos 30 dias e a reserva de ' + grana(db.config.reserva, true) + ' já estão separadas.'),
-        el('p', { classe: 'conclusao' }, el('span', {}, el('b', {}, frase[0]), frase.slice(1)))),
+        el('p', { classe: 'titulo' }, falta ? 'Está faltando nesta semana' : s.dias === 1 ? 'Sobra para gastar hoje' : 'Sobra para gastar até domingo'),
+        el('p', { classe: 'valor ' + (falta || !s.valor ? 'menos' : 'mais') }, grana(falta ? -s.falta : s.valor, true)),
+        el('p', { classe: 'nota' }, falta ? 'É o que falta para cobrir as contas dos próximos 30 dias e manter a reserva de ' + grana(db.config.reserva, true) + '.'
+          : 'Para mercado, gasolina e lazer. As contas dos próximos 30 dias e a reserva de ' + grana(db.config.reserva, true) + ' já estão separadas.')),
+      el('div', { classe: 'cartoes' },
+        cartao('#dre', maiuscula(mes) + ' até hoje', num(feito.resultado, true), saldoEmPalavra(feito.resultado), 'Entraram ' + grana(feito.receitas, true) + ', saíram ' + grana(feito.despesas, true) + '.'),
+        cartao('#contas', 'Falta pagar em ' + mes, num(-m.aPagar, true), null, cabe),
+        el('a', { classe: 'cartao largo', href: '#previsao' }, el('span', { classe: 'titulo' }, 'Próximos 3 meses'),
+          el('span', { classe: 'tres' }, pv.meses.map(function (x) { return el('span', {}, maiuscula(U.nomeMes(x.mes)), el('b', {}, num(x.resultado, true)), el('small', {}, saldoEmPalavra(x.resultado))); })))),
       el('section', { classe: 'avisos' }, rosto(rec[0].tom), el('div', { classe: 'placa' }, el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); })))),
       el('section', {}, el('h2', {}, 'Até ' + fim),
-        linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Ainda sai', num(-m.aPagar)),
-        el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(m.noFim))),
-      el('section', {}, el('h2', {}, 'Saldo nos próximos 30 dias'), grafico(s.projecao, db.config.reserva), tabelaDias(s.projecao)),
+        linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Contas a pagar', num(-m.aPagar)), linha('Dia a dia (estimado)', num(-pv.atual.diaADia)),
+        el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(pv.atual.saldoFim))),
       prox.length ? el('section', {}, el('h2', {}, 'Próximas contas'), el('ul', { classe: 'lista' }, prox.map(itemConta)), el('a', { classe: 'ver', href: '#contas' }, 'Ver todas as contas')) : null
     ];
+  }
+  function maiuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+  function saldoEmPalavra(v) { return v > 0 ? 'Superávit' : v < 0 ? 'Déficit' : 'Empatado'; }
+  function cartao(para, titulo, valor, palavra, nota) {
+    return el('a', { classe: 'cartao', href: para }, el('span', { classe: 'titulo' }, titulo), el('b', {}, valor), palavra && el('span', { classe: 'palavra' }, palavra), el('small', {}, nota));
   }
   function linha(nome, valor) { return el('div', { classe: 'linha' }, el('span', {}, nome), valor); }
   function itemConta(i) {
     return el('li', {}, el('span', { classe: 'item' }, i.descricao, el('small', {}, i.atrasado ? el('span', { classe: 'vencida' }, 'Venceu ' + U.br(i.data)) : diaPorExtenso(i.data))), num(-i.valor));
   }
 
-  function grafico(pr, reserva) {
+  function grafico(pr, reserva, nota) {
     var L = Math.min(584, Math.max(288, document.documentElement.clientWidth - 36)), A = 190, e = 46, dir = 8, topo = 24, base = A - 24, dias = pr.dias;
     var maior = Math.max.apply(null, dias.map(function (d) { return d.saldo; }).concat(reserva)), menor = Math.min(0, pr.menor.saldo);
     var passo = [10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000].filter(function (p) { return (maior - menor) / p <= 4; })[0] || 10000000;
@@ -142,8 +150,9 @@
       s.appendChild(svg('text', { x: e - 8, y: Y(v) + 4, 'text-anchor': 'end' }, (v < 0 ? '\u2212' : '') + String(Math.abs(v / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')));
     }
     if (reserva > 0) { s.appendChild(svg('line', { x1: e, x2: L - dir, y1: Y(reserva), y2: Y(reserva), 'class': 'reserva' })); }
-    [0, 10, 20, dias.length - 1].forEach(function (i) {
-      s.appendChild(svg('text', { x: X(i), y: A - 5, 'text-anchor': i === 0 ? 'start' : i === dias.length - 1 ? 'end' : 'middle' }, U.br(dias[i].data)));
+    dias.forEach(function (d, i) {
+      if (i && (d.data.slice(8) !== '01' || X(i) - X(0) < 34)) { return; }
+      s.appendChild(svg('text', { x: X(i), y: A - 5, 'text-anchor': 'start' }, i ? U.nomeMes(d.data).slice(0, 3) : 'hoje'));
     });
     var d = 'M' + X(0) + ' ' + Y(dias[0].saldo);
     for (var i = 1; i < dias.length; i++) { d += 'H' + X(i) + 'V' + Y(dias[i].saldo); }
@@ -155,7 +164,7 @@
     s.appendChild(svg('text', { x: X(k) + (lado === 'end' ? 4 : -4), y: yRot, 'text-anchor': lado, 'class': 'rotulo' }, 'Menor: ' + grana(pr.menor.saldo, true)));
     var mira = svg('line', { y1: topo, y2: base, 'class': 'mira' }); s.appendChild(mira);
     var dica = el('div', { classe: 'dica' }), sel = 0;
-    var cx = el('div', { classe: 'grafico', tabindex: '0', role: 'img', 'aria-label': 'Saldo previsto para 30 dias. O menor é ' + grana(pr.menor.saldo) + ' em ' + U.br(pr.menor.data) + '. A lista dia a dia vem logo abaixo.' }, s, dica);
+    var cx = el('div', { classe: 'grafico', tabindex: '0', role: 'img', 'aria-label': 'Saldo previsto até ' + U.br(dias[dias.length - 1].data) + '. O menor é ' + grana(pr.menor.saldo) + ' em ' + U.br(pr.menor.data) + '. Os números vêm logo abaixo.' }, s, dica);
     function mostra(i) {
       sel = Math.max(0, Math.min(dias.length - 1, i));
       var x = dias[sel]; mira.setAttribute('x1', X(sel)); mira.setAttribute('x2', X(sel));
@@ -171,7 +180,7 @@
     cx.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); mostra(cx.classList.contains('ativo') ? sel + (ev.key === 'ArrowRight' ? 1 : -1) : 0); }
     });
-    return el('div', {}, cx, reserva > 0 && el('p', { classe: 'nota' }, 'A linha tracejada é a reserva de ' + grana(reserva, true) + '. Gastos do dia a dia ainda não entram na previsão.'));
+    return el('div', {}, cx, el('p', { classe: 'nota' }, (reserva > 0 ? 'A linha tracejada é a reserva de ' + grana(reserva, true) + '. ' : '') + nota));
   }
   function tabelaDias(pr) {
     return el('details', { classe: 'tabela' }, el('summary', {}, 'Ver dia a dia'), el('ul', { classe: 'lista' }, pr.dias.filter(function (d, i) { return i === 0 || d.movimento; }).map(function (d) {
@@ -211,6 +220,29 @@
       el('div', { classe: 'resumo' }, el('span', {}, texto), el('strong', {}, num(f === 'receber' ? total : -total))),
       f !== 'pagas' && el('p', { classe: 'nota' }, 'A lista vai até o fim do mês que vem.'),
       blocos.length ? blocos : el('p', { classe: 'nota' }, 'Nada por aqui.')];
+  }
+
+  // ---------- previsões ----------
+  function telaPrevisao() {
+    var db = est.db, pv = LF.previsao(db, est.hoje, 3), a = pv.atual;
+    function bloco(x) {
+      return el('section', { classe: 'placa mesprev' },
+        el('h2', {}, maiuscula(U.nomeMes(x.mes))),
+        el('p', { classe: 'resultado' }, saldoEmPalavra(x.resultado) + ' de ', el('b', {}, num(x.resultado, true))),
+        linha('Entra', num(x.receitas, true)), linha('Contas e parcelas', num(-x.contas, true)), linha('Dia a dia (estimado)', num(-x.diaADia, true)),
+        x.guardado ? linha('Guardar para as metas', num(-x.guardado, true)) : null,
+        el('div', { classe: 'linha total' }, el('span', {}, 'Na conta em ' + U.br(U.fimDoMes(x.mes))), num(x.saldoFim, true)),
+        x.menor.saldo < 0 && x.saldoFim >= 0 ? el('p', { classe: 'situacao ruim' }, 'No meio do mês o saldo fica negativo, em ' + U.br(x.menor.data) + '.') : null,
+        el('details', { classe: 'tabela' }, el('summary', {}, 'Ver por categoria'), el('ul', { classe: 'lista' }, x.categorias.map(function (c) {
+          return el('li', {}, el('span', { classe: 'item' }, c.nome, c.estimado ? el('small', {}, c.estimado === c.valor ? 'estimado' : 'parte estimada') : null), num(c.tipo === 'receita' ? c.valor : -c.valor, true));
+        }))));
+    }
+    return [el('h1', {}, 'Próximos 3 meses'),
+      el('section', {}, grafico(pv, db.config.reserva, 'Este saldo já desconta o dia a dia estimado.'), tabelaDias(pv)),
+      el('p', { classe: 'fecha' }, maiuscula(U.nomeMes(a.mes)) + ' deve fechar com ' + saldoEmPalavra(a.resultado).toLowerCase() + ' de ', num(a.resultado, true), ' e ', num(a.saldoFim, true), ' na conta.'),
+      pv.meses.map(bloco),
+      el('p', { classe: 'nota' }, pv.historico ? 'O dia a dia é o gasto típico de vocês em ' + (pv.historico === 1 ? 'um mês já fechado' : pv.historico + ' meses já fechados') + ', como mercado e gasolina. O resto vem das contas e receitas cadastradas.'
+        : 'Ainda não há um mês fechado na planilha, então o dia a dia usa o limite de cada categoria.')];
   }
 
   // ---------- metas ----------
@@ -403,7 +435,7 @@
   }
 
   // ---------- montagem ----------
-  var TELAS = { inicio: telaInicio, contas: telaContas, metas: telaMetas, dre: telaDre };
+  var TELAS = { inicio: telaInicio, contas: telaContas, previsao: telaPrevisao, metas: telaMetas, dre: telaDre };
   function aba() { var h = location.hash.slice(1); return TELAS[h] ? h : 'inicio'; }
   function desenhar() {
     var a = aba(), t = $('tela');

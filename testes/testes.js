@@ -122,6 +122,35 @@ tem('gasto com viagem não é meta', 'quanto gastamos com viagem?', 'vocês gast
 tem('conta que falta não é meta', 'quais contas faltam?', 'Aluguel', dbm);
 igual('compromissos: só o que sai', LF.compromissos(dbm, HOJE, '2027-01-12').map(function (c) { return c.data + ' ' + c.descricao + ' ' + c.valor / 100; }), ['2026-12-22 Aluguel 900', '2026-12-26 Fatura Cartão X 300', '2027-01-10 Guardar 200']);
 
+// semana no vermelho: o dia mais apertado é 26/12, com 849,45 - 900 + 100 - 300 = -250,55; mais a reserva de 200
+igual('quanto falta na semana', LF.semana(db, HOJE).falta, 45055);
+igual('com folga não falta nada', LF.semana(LF.preparar(b4), HOJE).falta, 0);
+
+// próximos meses. Mercado: 400, 1000 e 600; o mês típico é 600
+function comHistorico(extra) {
+  var b = base();
+  [['2026-09-10', 400], ['2026-10-10', 1000], ['2026-11-10', 600]].concat(extra || []).forEach(function (x, i) {
+    b.lancamentos.push({ id: 'h' + i, data: x[0], descricao: 'Compra', categoria: 'Mercado', valor: x[1], pessoa: 'Casa', conta: 'Banco', vencimento: x[0], pago: x[2] ? '' : x[0], parcela: x[2] || '' });
+  });
+  return LF.preparar(b);
+}
+var pv = LF.previsao(comHistorico(), HOJE, 3);
+function resumo(x) { return [x.mes, x.receitas / 100, x.contas / 100, x.diaADia / 100, x.resultado / 100, x.saldoFim / 100]; }
+// dezembro: já gastou 150,55 de mercado, faltam 449,45 para o típico
+igual('previsão do mês atual', resumo(pv.atual), ['2026-12', 2310, 1350.55, 449.45, 510, 1300]);
+// janeiro tem 5 sextas; fevereiro e março, 4
+igual('previsão de 3 meses', pv.meses.map(resumo), [['2027-01', 2500, 900, 600, 1000, 2300], ['2027-02', 2400, 900, 600, 900, 3200], ['2027-03', 2400, 900, 600, 900, 4100]]);
+igual('aluguel não entra no dia a dia', Object.keys(LF.diaADia(comHistorico(), HOJE).tipico), ['Mercado']);
+var par = LF.previsao(comHistorico([['2026-11-15', 100, '1/3'], ['2027-01-15', 100, '3/3']]), HOJE, 3).meses;
+igual('parcela pesa só no mês em que cai', par.map(function (x) { return [x.contas / 100, x.diaADia / 100]; }), [[1000, 600], [900, 600], [900, 600]]);
+var zero = { config: {}, plano: [{ categoria: 'Mercado', grupo: 'E', tipo: 'Despesa', orcamento: 500 }], lancamentos: [], previsoes: [], contas: [{ conta: 'B', tipo: 'Conta', saldo: 1000, saldoEm: HOJE }] };
+var pz = LF.previsao(LF.preparar(zero), HOJE, 3);
+igual('sem histórico usa o limite, e mostra o dia em que acaba', [pz.meses.map(function (x) { return x.resultado / 100; }), pz.meses[2].saldoFim / 100, pz.negativoEm], [[-500, -500, -500], -1000, '2027-02-01']);
+igual('avisa mês no vermelho', LF.recados(LF.preparar(zero), HOJE).some(function (x) { return /janeiro, fevereiro e março devem fechar no vermelho/.test(x.texto); }), true);
+tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
+tem('mês que vem', 'como fica o mês que vem?', 'janeiro: superávit', comHistorico());
+tem('contas do mês que vem não é previsão', 'quais contas vencem no próximo mês?', 'Aluguel', comHistorico());
+
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));
 igual('IA não recebe nomes nem descrições', ['Banco', 'Loja', 'Beto', 'Ana', 'Pix', 'Cartão X'].filter(function (t) { return ia.indexOf(t) >= 0; }), []);

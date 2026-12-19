@@ -45,11 +45,13 @@ with sync_playwright() as p:
     g.goto(BASE)
     g.wait_for_selector(".heroi")
     ok("demonstração abre sem trava", not g.is_visible("#trava"))
-    ok("quatro abas, sem a do robô", g.locator(".abas a").count() == 4)
+    ok("cinco abas, sem a do robô", g.locator(".abas a").count() == 5)
+    ok("três cards no início", g.locator(".cartao").count() == 3)
     ok("nada passa da largura", g.evaluate("document.documentElement.scrollWidth") == 360)
     foto("1_inicio")
     bruto = g.evaluate("() => { const d = gerarDemo(new Date().toLocaleDateString('sv')); d.demo = false; return d; }")
 
+    FOTOS and g.screenshot(path=str(FOTOS / "1_inicio_toda.png"), full_page=True)
     # chat
     g.click("#guardiao")
     foto("2_chat")
@@ -62,10 +64,14 @@ with sync_playwright() as p:
     ok("nova conversa limpa", g.locator("#chat .minha").count() == 0)
     g.go_back()
     ok("voltar do Android fecha o chat", not g.is_visible("#chat") and g.is_visible(".heroi"))
-    for aba in ("contas", "metas", "dre"):
+    for aba in ("contas", "previsao", "metas", "dre"):
         g.click(f'.abas a[href="#{aba}"]')
+        g.wait_for_selector(f'.abas a[href="#{aba}"][aria-current]')
         ok(f"tela {aba}", g.is_visible("main h1") and g.evaluate("document.documentElement.scrollWidth") == 360)
         foto("4_" + aba)
+        if aba == "previsao":
+            ok("três meses na previsão", g.locator(".mesprev").count() == 3)
+            FOTOS and g.screenshot(path=str(FOTOS / "4_previsao_toda.png"), full_page=True)
 
     # trava
     def google(r):

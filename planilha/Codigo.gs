@@ -325,11 +325,17 @@ function gravar_(p) {
  * valor mudado é corrigido. Eventos que a pessoa criar à mão nessa agenda não são tocados.
  */
 function ligarAgenda() {
-  var r = sincronizarAgenda_(), ui = SpreadsheetApp.getUi();
-  if (!r.ok) { ui.alert('A planilha está ocupada. Tente de novo em um minuto.'); return; }
+  var r = sincronizarAgenda_();
+  if (!r.ok) { dizer_('A planilha está ocupada. Tente de novo em um minuto.'); return; }
   tirarGatilho_();
   ScriptApp.newTrigger('atualizarAgenda').timeBased().everyDays(1).atHour(6).inTimezone(FUSO).create();
-  ui.alert('Avisos ligados. ' + r.total + ' compromissos na agenda "' + AGENDA.nome + '". Ela se atualiza sozinha todo dia de manhã.');
+  dizer_('Avisos ligados. ' + r.total + ' compromissos na agenda "' + AGENDA.nome + '". Ela se atualiza sozinha todo dia de manhã.');
+}
+/** Pelo menu aparece na tela; pelo editor, no registro de execução. */
+function dizer_(t) {
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { console.log(t); }
+  if (ui) { ui.alert(t); }
 }
 function desligarAgenda() {
   var ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties(), id = props.getProperty('AGENDA_ID');

@@ -24,7 +24,9 @@ try {
   igual('lote com erro não grava nada', [ruim.erro, ruim.detalhes.length, lerAba_('lancamentos').some(function (l) { return l.id === 'T2'; })], ['linhas_invalidas', 3, false]);
   // agenda
   igual('agenda desligada não faz nada', [post({ acao: 'agenda', chave: C }).erro, Object.keys(AGENDAS).length], ['agenda_desligada', 0]);
-  ligarAgenda(); ligarAgenda();
+  var getUi = SpreadsheetApp.getUi; SpreadsheetApp.getUi = function () { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); };
+  ligarAgenda(); igual('ligar pelo editor, sem tela', [Object.keys(AGENDAS).length, GATILHOS.length], [1, 1]); SpreadsheetApp.getUi = getUi;
+  ligarAgenda();
   var evs = function () { return Object.values(AGENDAS[PROPS.AGENDA_ID].ev); }, quer = LF.compromissos(LF.preparar(lerTudo_()), h, LF.util.mais(h, 60)).length;
   igual('ligar duas vezes: uma agenda, um gatilho, nada repetido', [Object.keys(AGENDAS).length, GATILHOS.length, evs().length === quer, quer > 5], [1, 1, true, true]);
   igual('aviso marcado como fictício', evs().every(function (e) { return / \(fictício\)$/.test(e.summary) && e.reminders.overrides.length === 2; }), true);

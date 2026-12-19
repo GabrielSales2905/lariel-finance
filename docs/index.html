@@ -24,6 +24,7 @@
 </header>
 <main id="tela" tabindex="-1"></main>
 <nav class="abas" aria-label="Telas">
+  <i id="marcador" aria-hidden="true"></i>
   <a href="#inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Início</a>
   <a href="#contas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Contas</a>
   <a href="#previsao"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 16l3-2.500 2 1.500 3-2.500"/></svg>Previsão</a>
@@ -33,16 +34,21 @@
 <button id="guardiao" aria-label="Perguntar ao guardião" aria-expanded="false" aria-controls="chat"></button>
 <section id="chat" role="dialog" aria-label="Conversa com o guardião" hidden></section>
 <div id="trava" hidden></div>
-<dialog id="acesso" aria-labelledby="acesso-titulo">
-  <h2 id="acesso-titulo">Conexão com a planilha</h2>
+<dialog id="folha" class="folha" aria-labelledby="folha-titulo">
+  <div class="pega"><h2 id="folha-titulo"></h2><button class="icone fechar" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="corpo" id="folha-corpo"></div>
+</dialog>
+<dialog id="acesso" class="folha" aria-labelledby="acesso-titulo">
+  <div class="pega"><h2 id="acesso-titulo">Conexão com a planilha</h2><button class="icone fechar" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="corpo">
   <p id="acesso-situacao"></p>
   <label for="acesso-codigo">Link de acesso</label>
   <textarea id="acesso-codigo" rows="4" autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que termina no seu código"></textarea>
   <p id="acesso-erro" class="erro" role="alert"></p>
   <div class="botoes">
     <button id="acesso-sair" class="botao discreto">Desconectar</button>
-    <button id="acesso-fechar" class="botao discreto">Fechar</button>
     <button id="acesso-ok" class="botao">Conectar</button>
+  </div>
   </div>
 </dialog>
 <noscript>Este app precisa de JavaScript.</noscript>

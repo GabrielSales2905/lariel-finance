@@ -63,12 +63,22 @@ with sync_playwright() as p:
     g.click(".nova")
     ok("nova conversa limpa", g.locator("#chat .minha").count() == 0)
     g.go_back()
+    g.wait_for_selector("#chat", state="hidden")
     ok("voltar do Android fecha o chat", not g.is_visible("#chat") and g.is_visible(".heroi"))
     for aba in ("contas", "previsao", "metas", "dre"):
         g.click(f'.abas a[href="#{aba}"]')
         g.wait_for_selector(f'.abas a[href="#{aba}"][aria-current]')
         ok(f"tela {aba}", g.is_visible("main h1") and g.evaluate("document.documentElement.scrollWidth") == 360)
         foto("4_" + aba)
+        # cada tela abre um detalhe numa folha e fecha pelo "voltar" do Android
+        g.locator({"contas": "main .toque", "previsao": ".mesprev .ver", "metas": ".meta .ver", "dre": ".legenda button"}[aba]).first.click()
+        g.wait_for_selector("#folha[open] .valor-folha")
+        g.wait_for_timeout(500)
+        ok(f"detalhe em {aba}", g.evaluate("document.documentElement.scrollWidth") == 360 and g.evaluate("(d => Math.abs(d.getBoundingClientRect().bottom - innerHeight) < 2)(document.querySelector('#folha'))"))
+        foto("7_folha_" + aba)
+        g.go_back()
+        g.wait_for_selector("#folha", state="hidden")
+        ok(f"voltar fecha a folha em {aba}", f"#{aba}" in g.url)
         if aba == "previsao":
             ok("três meses na previsão", g.locator(".mesprev").count() == 3)
             FOTOS and g.screenshot(path=str(FOTOS / "4_previsao_toda.png"), full_page=True)
@@ -117,7 +127,8 @@ with sync_playwright() as p:
     g.evaluate(sai, "visible")
     g.wait_for_selector("text=Não deu para confirmar")
     ok("depois de 3 minutos fora, tranca", g.inner_text("main") == "")
-    g.click("text=Desconectar este celular")
+    g.click("#trava >> text=Desconectar este celular")
+    g.click("#folha .botao >> text=Desconectar")
     g.wait_for_selector(".heroi")
     ok("desconectar apaga tudo", g.evaluate("Object.keys(localStorage).length") == 0 and "fictícios" in g.inner_text("#estado"))
 

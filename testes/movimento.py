@@ -51,7 +51,7 @@ with sync_playwright() as p:
     # toques rápidos: vale o último
     g.evaluate("() => { for (const a of ['contas', 'previsao', 'metas', 'dre', 'contas', 'metas']) { document.querySelector(`.abas a[href='#${a}']`).click(); } }")
     g.wait_for_timeout(700)
-    ok("toques rápidos param na última aba", g.inner_text("main h1") == "Metas" and g.get_attribute(ABA("metas"), "aria-current") == "page")
+    ok("toques rápidos param na última aba", g.inner_text("main h1") == "Dívidas e metas" and g.get_attribute(ABA("metas"), "aria-current") == "page")
     ok("nenhuma animação de troca fica presa", g.evaluate("document.getAnimations().filter(a => (a.effect.pseudoElement || '').startsWith('::view-transition')).length") == 0)
 
     # card abre a tela certa
@@ -75,6 +75,10 @@ with sync_playwright() as p:
         g.wait_for_timeout(500)
         return g.evaluate("document.querySelector('#folha').getBoundingClientRect().top")
 
+    def soma_matriz(titulo):
+        return g.evaluate("""t => { const s = [...document.querySelectorAll('main section')].find(x => x.querySelector('h2') && x.querySelector('h2').textContent === t);
+          const n = e => +e.textContent.replace('\\u2212', '-').replace(/\\./g, ''); return [...s.querySelectorAll('tbody tr')].map(r => [r.querySelector('th').textContent, ...[...r.querySelectorAll('td')].map(n)]); }""", titulo)
+
     def arrasta(y, dy, passos):
         g.mouse.move(150, y + 14)
         g.mouse.down()
@@ -83,6 +87,8 @@ with sync_playwright() as p:
             g.wait_for_timeout(20)
         g.mouse.up()
 
+    fluxo = soma_matriz("Fluxo de caixa")
+    ok("fluxo de caixa na tela fecha", all(abs(sum(l[c] for l in fluxo[:-1]) - fluxo[-1][c]) <= 4 for c in (1, 2, 3, 4)), fluxo[-1])
     topo = abre()
     janeiro = g.evaluate("""() => { const v = t => [...document.querySelectorAll('#folha h3')].filter(h => h.textContent === t).flatMap(h => [...h.nextElementSibling.querySelectorAll('.num')]).reduce((s, e) => s + +e.textContent.replace(/[^0-9]/g, ''), 0);
       return [v('Entra') - v('Sai'), +document.querySelector('#folha .valor-folha').textContent.replace(/[^0-9]/g, '')]; }""")
@@ -102,9 +108,33 @@ with sync_playwright() as p:
     # histórico da DRE
     g.click(ABA("dre"))
     g.wait_for_timeout(900)
+    m = {l[0]: l[1:] for l in soma_matriz("Projeção mês a mês")}
+    ok("projeção da DRE na tela fecha", all(abs(m["Receita"][c] + m["Trabalho"][c] + m["Viver"][c] + m["Juros"][c] + m["Dívidas"][c] + m["Metas"][c] - m["Sobra"][c]) <= 4 for c in range(4)), m["Sobra"])
+    g.click("button[aria-label='Próximo mês']")
+    g.wait_for_selector(".mes h1 small")
+    g.wait_for_timeout(400)
+    ok("DRE de mês futuro é projeção", "Projetado" in g.inner_text(".dre .cab") and g.locator(".rosca").count() == 0)
     g.locator(".mes-barra").first.click()
     g.wait_for_timeout(500)
     ok("tocar na barra abre o mês", "ezembro" not in g.inner_text(".mes h1") and g.locator(".mes-barra").first.evaluate("e => e.classList.contains('aberto')"))
+
+    # dívidas e simulador de acordo
+    g.click(ABA("metas"))
+    g.wait_for_selector(".divida")
+    g.wait_for_timeout(700)
+    FOTOS and g.screenshot(path=str(FOTOS / "8_dividas.png"))
+    g.locator(".divida >> text=Simular uma parcela").first.click()
+    g.wait_for_selector("#folha[open] input[type=range]")
+    antes = g.inner_text("#folha-corpo .situacao")
+    g.locator("#folha input[type=range]").evaluate("e => { e.value = e.max; e.dispatchEvent(new Event('input')); }")
+    ok("simular muda a resposta na hora", g.inner_text("#folha-corpo .situacao") != antes, g.inner_text("#folha-corpo .situacao"))
+    g.wait_for_timeout(450)
+    FOTOS and g.screenshot(path=str(FOTOS / "8_acordo.png"))
+    g.go_back()
+    g.wait_for_selector("#folha", state="hidden")
+    g.click(".seletor >> text=Metas")
+    g.wait_for_selector(".meta")
+    ok("metas na mesma aba", g.locator(".meta").count() == 3)
 
     # saldo negativo
     g.evaluate("""() => { const d = gerarDemo; window.gerarDemo = h => { const r = d(h); r.contas[0].saldo = 60; r.contas[1].saldo = 40; r.previsoes = r.previsoes.filter(p => p.id !== 'P01' && p.id !== 'P02'); return r; }; }""")

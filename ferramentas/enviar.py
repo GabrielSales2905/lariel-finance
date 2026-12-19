@@ -3,7 +3,8 @@
   python ferramentas/enviar.py ler
   python ferramentas/enviar.py copia dados/copia.json
   python ferramentas/enviar.py agenda
-  python ferramentas/enviar.py gravar lancamentos dados/arquivo.json [--substituir] [--dados-reais] [--valer]
+  python ferramentas/enviar.py gravar lancamentos dados/arquivo.json [--substituir] [--dados-reais]
+         [--periodo 2026-09-01 2026-12-18] [--valer]
 
 Sem --valer, só mostra o que faria. O código de acesso fica em .acesso (fora do Git).
 Depois de gravar, a agenda do Gabriel é atualizada junto, se estiver ligada.
@@ -42,10 +43,11 @@ def main() -> None:
     sub.add_parser("agenda")
     sub.add_parser("copia").add_argument("arquivo", type=Path)
     g = sub.add_parser("gravar")
-    g.add_argument("aba", choices=["lancamentos", "previsoes", "contas", "metas", "plano"])
+    g.add_argument("aba", choices=["lancamentos", "previsoes", "contas", "metas", "dividas", "plano"])
     g.add_argument("arquivo", type=Path)
     g.add_argument("--substituir", action="store_true")
     g.add_argument("--dados-reais", action="store_true")
+    g.add_argument("--periodo", nargs=2, metavar=("DESDE", "ATE"), help="de quando até quando vão os extratos, AAAA-MM-DD")
     g.add_argument("--valer", action="store_true")
     o = a.parse_args()
     if o.cmd == "ler":
@@ -64,6 +66,7 @@ def main() -> None:
             print("Simulação: nada foi enviado. Use --valer para gravar.")
             return
         r = chamar({"acao": "gravar", "aba": o.aba, "linhas": linhas, "dadosReais": o.dados_reais,
+                    "periodo": dict(zip(("inicio", "ate"), o.periodo)) if o.periodo else None,
                     "modo": "substituir" if o.substituir else "acrescentar"})
         if r.get("ok"):
             r["agenda"] = chamar({"acao": "agenda"})

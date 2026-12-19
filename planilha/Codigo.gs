@@ -20,19 +20,21 @@ var MODELO_IA = 'openai/gpt-oss-120b';
 var LIMITE_IA_DIA = 80;
 
 var ABAS = {
-  lancamentos: { nome: 'Lançamentos', campos: ['id', 'data', 'descricao', 'categoria', 'valor', 'pessoa', 'conta', 'vencimento', 'pago', 'parcela', 'previsao', 'meta'],
-    titulos: ['ID', 'Data', 'Descrição', 'Categoria', 'Valor', 'Pessoa', 'Conta', 'Vencimento', 'Pago em', 'Parcela', 'Previsão', 'Meta'], larguras: [70, 90, 230, 190, 100, 80, 130, 95, 95, 70, 75, 60] },
-  previsoes: { nome: 'Previsões', campos: ['id', 'descricao', 'categoria', 'pessoa', 'valor', 'frequencia', 'dia', 'inicio', 'fim', 'meta'],
-    titulos: ['ID', 'Descrição', 'Categoria', 'Pessoa', 'Valor', 'Frequência', 'Dia', 'Início', 'Fim', 'Meta'], larguras: [60, 230, 190, 80, 100, 100, 80, 95, 95, 60] },
+  lancamentos: { nome: 'Lançamentos', campos: ['id', 'data', 'descricao', 'categoria', 'valor', 'pessoa', 'conta', 'vencimento', 'pago', 'parcela', 'previsao', 'meta', 'divida'],
+    titulos: ['ID', 'Data', 'Descrição', 'Categoria', 'Valor', 'Pessoa', 'Conta', 'Vencimento', 'Pago em', 'Parcela', 'Previsão', 'Meta', 'Dívida'], larguras: [70, 90, 230, 190, 100, 80, 130, 95, 95, 70, 75, 60, 60] },
+  previsoes: { nome: 'Previsões', campos: ['id', 'descricao', 'categoria', 'pessoa', 'valor', 'frequencia', 'dia', 'inicio', 'fim', 'meta', 'divida'],
+    titulos: ['ID', 'Descrição', 'Categoria', 'Pessoa', 'Valor', 'Frequência', 'Dia', 'Início', 'Fim', 'Meta', 'Dívida'], larguras: [60, 230, 190, 80, 100, 100, 80, 95, 95, 60, 60] },
   contas: { nome: 'Contas', campos: ['conta', 'tipo', 'pessoa', 'saldo', 'saldoEm'],
     titulos: ['Conta', 'Tipo', 'Pessoa', 'Saldo', 'Saldo na abertura do dia'], larguras: [170, 90, 90, 110, 180] },
   metas: { nome: 'Metas', campos: ['id', 'nome', 'alvo', 'guardado', 'desde', 'prazo'],
     titulos: ['ID', 'Meta', 'Valor da meta', 'Já guardado no início', 'Início', 'Prazo'], larguras: [60, 230, 120, 160, 95, 95] },
+  dividas: { nome: 'Dívidas', campos: ['id', 'nome', 'credor', 'pessoa', 'saldo', 'saldoEm', 'porMes', 'restantes', 'juros', 'situacao'],
+    titulos: ['ID', 'Dívida', 'Para quem', 'Pessoa', 'Falta pagar', 'Posição em', 'Parcela', 'Parcelas que faltam', 'Juros % ao mês', 'Situação'], larguras: [60, 230, 150, 80, 110, 95, 100, 140, 120, 130] },
   plano: { nome: 'Plano de contas', campos: ['categoria', 'grupo', 'tipo', 'orcamento'],
     titulos: ['Categoria', 'Grupo na DRE', 'Tipo', 'Limite por mês'], larguras: [220, 160, 110, 120] }
 };
 var DATAS = { data: 1, vencimento: 1, pago: 1, inicio: 1, fim: 1, saldoEm: 1, desde: 1, prazo: 1 };
-var VALORES = { valor: 1, saldo: 1, orcamento: 1, alvo: 1, guardado: 1 };
+var VALORES = { valor: 1, saldo: 1, orcamento: 1, alvo: 1, guardado: 1, porMes: 1, juros: 1 };
 var AGENDA = { nome: 'Lariel Finance', dias: 60, hora: '09:00:00', fim: '09:15:00', cor: '10' };
 
 // ---------------------------------------------------------------- menu
@@ -60,7 +62,7 @@ function instalar() {
   ss.setSpreadsheetTimeZone(FUSO);
   ss.setSpreadsheetLocale('en_US'); // fórmulas são gravadas em inglês; no fim a planilha volta para pt_BR
   var demo = gerarDemo(hoje_());
-  ['lancamentos', 'previsoes', 'contas', 'metas', 'plano'].forEach(function (chave) {
+  ['lancamentos', 'previsoes', 'contas', 'dividas', 'metas', 'plano'].forEach(function (chave) {
     criarAba_(ss, chave);
     escrever_(ss, chave, demo[chave], 2);
   });
@@ -134,10 +136,13 @@ function montarDRE() {
     return grupos.filter(function (g) { return g.tipo === tipo; }).map(bloco);
   }
   function junta(c, ls) { return ls.length ? ls.map(function (l) { return c + l; }).join('+') : '0'; }
-  var rec = soma('receita'), des = soma('despesa');
-  var res = linha('RESULTADO DO MÊS', function (c) { return '=' + junta(c, rec) + '-(' + junta(c, des) + ')'; });
-  var inv = soma('investimento');
-  var sob = linha('SOBRA DEPOIS DE GUARDAR', function (c) { return '=' + c + res + '-(' + junta(c, inv) + ')'; });
+  function menos(nome, de, ls) { return linha(nome, function (c) { return '=' + c + de + '-(' + junta(c, ls) + ')'; }); }
+  var rec = soma('receita'), receita = linha('RECEITA', function (c) { return '=' + junta(c, rec); });
+  var bru = menos('LUCRO BRUTO', receita, soma('custo')), ope = menos('RESULTADO OPERACIONAL', bru, soma('despesa'));
+  var res = menos('RESULTADO DO MÊS', ope, soma('financeira')); // o juro de dentro das parcelas só o app separa
+  var liv = menos('DEPOIS DAS DÍVIDAS', res, soma('divida')), gua = menos('DEPOIS DE GUARDAR', liv, soma('investimento')), emp = soma('emprestimo');
+  var sob = linha('SOBRA DE CAIXA', function (c) { return '=' + c + gua + '+' + junta(c, emp); });
+  var totais = [receita, bru, ope, res, liv, gua, sob];
   var topo = ['DRE da família'];
   for (var i = 0; i < N; i++) { topo.push(data_(LF.util.mesMais(m0, i) + '-01')); }
   s.getRange(1, 1, 1, N + 1).setValues([topo]);
@@ -146,8 +151,8 @@ function montarDRE() {
   s.getRange(1, 2, 1, N).setNumberFormat('mm/yyyy');
   s.getRange(2, 2, linhas.length, N).setNumberFormat('#,##0.00');
   s.setFrozenColumns(1); s.setColumnWidth(1, 230);
-  fortes.concat([res, sob]).forEach(function (l) { s.getRange(l, 1, 1, N + 1).setFontWeight('bold').setBackground('#e8f3ec'); });
-  [res, sob].forEach(function (l) { s.getRange(l, 2, 1, N).setNumberFormat('[Blue]#,##0.00;[Red]-#,##0.00;0.00'); });
+  fortes.concat(totais).forEach(function (l) { s.getRange(l, 1, 1, N + 1).setFontWeight('bold').setBackground('#e8f3ec'); });
+  totais.forEach(function (l) { s.getRange(l, 2, 1, N).setNumberFormat('[Blue]#,##0.00;[Red]-#,##0.00;0.00'); });
   SpreadsheetApp.flush();
   ss.setSpreadsheetLocale(local);
 }
@@ -164,7 +169,8 @@ function leiaMe_(ss) {
     ['Previsão (coluna em Lançamentos): o ID da previsão que aquele lançamento realizou. Evita contar duas vezes.'],
     ['Contas: o saldo é o do começo do dia informado ao lado. O app soma os movimentos pagos a partir dessa data.'],
     ['Metas: valor, prazo e quanto já havia guardado no início. A coluna Meta em Lançamentos e Previsões leva o ID da meta que recebe o depósito. Retirada entra com valor negativo.'],
-    ['Plano de contas: cada categoria, seu grupo na DRE e o limite do mês. Tipo: Receita, Despesa, Investimento ou Neutro (transferência e pagamento de fatura não são gasto).'],
+    ['Plano de contas: cada categoria, seu grupo na DRE e o limite do mês. Tipo: Receita, Custo (para trabalhar), Despesa (para viver), Financeira (juros e tarifas), Dívida (devolver o que se deve), Investimento, Empréstimo (dinheiro que entra e terá de voltar) ou Neutro (transferência e pagamento de fatura).'],
+    ['Dívidas: quanto falta em cada uma, na data da posição. A coluna Dívida em Lançamentos e Previsões leva o ID da dívida que a parcela paga. Sem saber quanto falta, deixe vazio e preencha parcela e quantas faltam.'],
     ['DRE: se criar uma categoria, rode a função montarDRE no Apps Script para ela aparecer.']];
   s.getRange(1, 1, t.length, 1).setValues(t).setWrap(true).setVerticalAlignment('top');
   s.setColumnWidth(1, 720); s.setHiddenGridlines(true);
@@ -255,8 +261,8 @@ function lerTudo_() {
   if (s && s.getLastRow() > 1) { s.getRange(2, 1, s.getLastRow() - 1, 2).getValues().forEach(function (l) { cfg[LF.util.limpo(l[0])] = l[1]; }); }
   return {
     demo: LF.util.limpo(cfg['dados ficticios']) === 'sim',
-    config: { familia: cfg.familia || 'Lariel', reserva: Number(cfg['reserva minima em conta']) || 0 },
-    plano: lerAba_('plano'), contas: lerAba_('contas'), previsoes: lerAba_('previsoes'), metas: lerAba_('metas'), lancamentos: lerAba_('lancamentos')
+    config: { familia: cfg.familia || 'Lariel', reserva: Number(cfg['reserva minima em conta']) || 0, inicio: texto_(cfg['dados desde']), ate: texto_(cfg['dados ate']) },
+    plano: lerAba_('plano'), contas: lerAba_('contas'), previsoes: lerAba_('previsoes'), metas: lerAba_('metas'), dividas: lerAba_('dividas'), lancamentos: lerAba_('lancamentos')
   };
 }
 function escrever_(ss, chave, linhas, aPartirDe) {
@@ -274,6 +280,12 @@ function escrever_(ss, chave, linhas, aPartirDe) {
     });
   }));
 }
+/** Muda uma linha das Configurações, ou cria se ainda não existir. */
+function configurar_(ss, nome, valor) {
+  var s = ss.getSheetByName('Configurações'), v = s.getDataRange().getValues(), linha = v.length + 1;
+  v.forEach(function (l, i) { if (LF.util.limpo(l[0]) === LF.util.limpo(nome)) { linha = i + 1; } });
+  s.getRange(linha, 1, 1, 2).setValues([[nome, valor]]);
+}
 /** Só o Claude grava. Confere tudo antes; se uma linha estiver errada, não grava nenhuma. */
 function gravar_(p) {
   var a = ABAS[p.aba], linhas = p.linhas;
@@ -281,8 +293,9 @@ function gravar_(p) {
   var trava = LockService.getScriptLock();
   if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet(), cats = {}, metas = {}, erros = [];
+    var ss = SpreadsheetApp.getActiveSpreadsheet(), cats = {}, metas = {}, dividas = {}, erros = [];
     lerAba_('metas').forEach(function (m) { metas[m.id] = 1; });
+    lerAba_('dividas').forEach(function (d) { dividas[d.id] = 1; });
     lerAba_('plano').forEach(function (c) { cats[LF.util.limpo(c.categoria)] = 1; });
     linhas.forEach(function (l, i) {
       a.campos.forEach(function (c) {
@@ -291,6 +304,8 @@ function gravar_(p) {
       });
       if ((p.aba === 'lancamentos' || p.aba === 'previsoes') && !cats[LF.util.limpo(l.categoria)]) { erros.push('linha ' + (i + 1) + ': categoria fora do plano: ' + l.categoria); }
       if (p.aba !== 'metas' && l.meta && !metas[l.meta]) { erros.push('linha ' + (i + 1) + ': meta que não existe: ' + l.meta); }
+      if (p.aba !== 'dividas' && l.divida && !dividas[l.divida]) { erros.push('linha ' + (i + 1) + ': dívida que não existe: ' + l.divida); }
+      if (p.aba === 'dividas' && !(l.id && l.nome && l.saldoEm && (Number(l.saldo) > 0 || Number(l.porMes) > 0))) { erros.push('linha ' + (i + 1) + ': dívida sem ID, nome, data ou valor'); }
       if (p.aba === 'metas' && !(l.id && l.nome && Number(l.alvo) > 0)) { erros.push('linha ' + (i + 1) + ': meta sem ID, nome ou valor'); }
       if (p.aba === 'lancamentos' && (!l.id || !l.data)) { erros.push('linha ' + (i + 1) + ': sem ID ou data'); }
     });
@@ -309,9 +324,9 @@ function gravar_(p) {
       novas = linhas.filter(function (l) { if (tem[l[k]]) { repetidas++; return false; } tem[l[k]] = 1; return true; });
       escrever_(ss, p.aba, novas, s.getLastRow() + 1);
     }
-    if (p.dadosReais === true) {
-      var cfg = ss.getSheetByName('Configurações'), v = cfg.getDataRange().getValues();
-      v.forEach(function (l, i) { if (LF.util.limpo(l[0]) === 'dados ficticios') { cfg.getRange(i + 1, 2).setValue('não'); } });
+    if (p.dadosReais === true) { configurar_(ss, 'Dados fictícios', 'não'); }
+    if (p.periodo) { // de quando até quando vão os extratos
+      [['Dados desde', p.periodo.inicio], ['Dados até', p.periodo.ate]].forEach(function (x) { if (/^\d{4}-\d{2}-\d{2}$/.test(x[1])) { configurar_(ss, x[0], data_(x[1])); } });
     }
     SpreadsheetApp.flush();
     if (p.aba === 'plano') { montarDRE(); }

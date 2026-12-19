@@ -56,8 +56,9 @@ igual('semana: sem folga', LF.semana(db, HOJE).valor, 0);
 
 // DRE de dezembro
 var d = LF.dre(db, '2026-12', HOJE);
-igual('DRE realizada', d.realizado, { receitas: 21000, despesas: 45055, resultado: -24055, guardado: 0, sobra: -24055 });
-igual('DRE prevista', d.previsto, { receitas: 231000, despesas: 135055, resultado: 95945, guardado: 0, sobra: 95945 });
+function pega(f) { return { receitas: f.receitas, despesas: f.despesas, resultado: f.resultado, guardado: f.guardado, sobra: f.sobra }; }
+igual('DRE realizada', pega(d.realizado), { receitas: 21000, despesas: 45055, resultado: -24055, guardado: 0, sobra: -24055 });
+igual('DRE prevista', pega(d.previsto), { receitas: 231000, despesas: 135055, resultado: 95945, guardado: 0, sobra: 95945 });
 igual('DRE de mês fechado não usa previsão', LF.dre(db, '2026-11', HOJE).previsto.resultado, 110000);
 igual('despesa do cartão conta na data da compra', LF.porCategoria(db, '2026-12', HOJE)[0], { nome: 'Compras pessoais', valor: 30000, orcamento: 0 });
 
@@ -150,6 +151,52 @@ igual('avisa mês no vermelho', LF.recados(LF.preparar(zero), HOJE).some(functio
 tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
 tem('mês que vem', 'como fica o mês que vem?', 'janeiro: superávit', comHistorico());
 tem('contas do mês que vem não é previsão', 'quais contas vencem no próximo mês?', 'Aluguel', comHistorico());
+
+// DRE profissional e dívidas. Moto: deve 1000 em 01/12, parcela 110, 1% ao mês
+function comDivida() {
+  var b = base();
+  b.plano.push({ categoria: 'Combustível', grupo: 'Trabalho', tipo: 'Custo' }, { categoria: 'Tarifas', grupo: 'Juros', tipo: 'Financeira' },
+    { categoria: 'Financiamentos', grupo: 'Dívidas', tipo: 'Dívida' }, { categoria: 'Empréstimo recebido', grupo: 'Emprestado', tipo: 'Empréstimo' });
+  b.dividas = [{ id: 'V1', nome: 'Moto', credor: 'Banco', saldo: 1000, saldoEm: '2026-12-01', porMes: 110, restantes: '10', juros: 1, situacao: 'Em dia' },
+    { id: 'V2', nome: 'Família', saldo: 3000, saldoEm: '2026-12-01', situacao: 'Sem data' }, { id: 'V3', nome: 'Cartão antigo', saldo: 800, saldoEm: '2026-12-01', situacao: 'Em negociação' }];
+  b.previsoes.push({ id: 'PM', descricao: 'Parcela da moto', categoria: 'Financiamentos', pessoa: 'Beto', valor: 110, frequencia: 'Mensal', dia: '15', inicio: '2026-11-01', divida: 'V1' });
+  function l(id, data, cat, valor, div) { return { id: id, data: data, descricao: cat, categoria: cat, valor: valor, pessoa: 'Beto', conta: 'Banco', pago: data, divida: div || '' }; }
+  b.lancamentos.push(l('a', '2026-12-05', 'Combustível', 60), l('b', '2026-12-06', 'Tarifas', 15), l('c', '2026-12-15', 'Financiamentos', 110, 'V1'), l('d', '2026-11-15', 'Financiamentos', 110, 'V1'),
+    l('e', '2026-12-16', 'Empréstimo recebido', 500, 'V2'), l('f', '2026-12-17', 'Financiamentos', 200, 'V2'));
+  return b;
+}
+var dbd = LF.preparar(comDivida()), rd = LF.dre(dbd, '2026-12', HOJE).realizado;
+// receitas 210; combustível 60; viver 450,55; financeira 15 + juro da moto 10 (1% de 1000); abate 100 da moto + 200 da família
+igual('DRE em níveis', [rd.receitas, rd.custos, rd.bruto, rd.viver, rd.operacional, rd.financeiras, rd.resultado, rd.dividas, rd.emprestado, rd.sobra].map(function (x) { return x / 100; }), [210, 60, 150, 450.55, -300.55, 25, -325.55, 300, 500, -125.55]);
+// novembro, antes do saldo informado: (1000 + 110) / 1,01 = 1099,01; juro de 10,99
+igual('juro separado também no passado', LF.dre(dbd, '2026-11', HOJE).realizado.financeiras, 1099);
+// janeiro: saldo 900, juro 9; fevereiro: 799, juro 7,99
+igual('juro previsto cai a cada parcela', ['2027-01', '2027-02'].map(function (x) { return LF.dre(dbd, x, HOJE).previsto.financeiras; }), [900, 799]);
+var dv = LF.dividas(dbd, HOJE);
+igual('quanto falta de cada dívida', dv.lista.map(function (x) { return [x.nome, x.saldo / 100, x.grupo, x.restantes, x.termina]; }), [['Moto', 900, 'parcelada', 9, '2027-09'], ['Família', 3300, 'sem_data', 0, ''], ['Cartão antigo', 800, 'negociar', 0, '']]);
+igual('total e peso das dívidas', [dv.total / 100, dv.porMes / 100, dv.renda / 100], [5000, 110, 2500]);
+igual('a última parcela encerra a previsão', LF.previsao(dbd, HOJE, 12).meses.filter(function (x) { return x.dividas; }).length, 9);
+igual('empréstimo entra no saldo e parcela sai', LF.saldoHoje(dbd, HOJE).total, 84945 - 11000 + 50000 - 20000);
+var pd = LF.previsao(dbd, HOJE, 3);
+igual('fluxo de caixa fecha centavo por centavo', [pd.atual].concat(pd.meses).map(function (x) { var f = x.fluxo; return f.inicio + f.entra + f.emprestado - f.gastos - f.diaADia - f.dividas - f.guardado - f.fim; }), [0, 0, 0, 0]);
+igual('DRE projetada e previsão dão o mesmo', pd.meses.map(function (x) { return x.resultado - x.dre.projetado.saldoMes; }), [0, 0, 0]);
+igual('só as parcelas: total com juros dentro', (function () { var b = comDivida(); b.dividas = [{ id: 'V1', nome: 'Carro', porMes: 500, restantes: '12', saldoEm: '2026-12-16' }]; var x = LF.dividas(LF.preparar(b), HOJE).lista[0]; return [x.saldo / 100, x.semJuros]; })(), [6000, true]);
+tem('quanto devemos', 'quanto estamos devendo?', 'faltam R$ 5.000,00', dbd);
+// sobram 1600 em janeiro e 1500 em fevereiro e março
+igual('cabe, aperta ou não cabe', [100, 1550, 6000].map(function (x) { return LF.simularParcela(LF.preparar(b4), HOJE, x * 100).cabe; }), ['sim', 'aperta', 'nao']);
+tem('acordo', 'cabe um acordo de 12 parcelas de 100 reais?', 'Cabe. Com mais R$ 100,00 por mês', LF.preparar(b4));
+tem('compra continua sendo compra', 'dá pra comprar um tênis de 300 reais?', 'Melhor esperar', dbd);
+
+// extratos que começam no meio do mês e terminam antes de hoje
+function cortado(inicio, ate, compras) {
+  return LF.preparar({ config: { inicio: inicio, ate: ate }, plano: zero.plano, previsoes: [], contas: zero.contas, lancamentos: compras.map(function (x, i) { return { id: 'k' + i, data: x[0], descricao: 'C', categoria: 'Mercado', valor: x[1], conta: 'B', pago: x[0] }; }) });
+}
+igual('mês cortado não vira mês típico', (function (x) { return [x.tipico, x.meses]; })(LF.diaADia(cortado('2026-10-20', '2026-12-18', [['2026-10-25', 50], ['2026-11-10', 600], ['2026-12-10', 100]]), HOJE)), [{ Mercado: 60000 }, 1]);
+// 30 dias de 19/11 a 18/12 com 900: ritmo de 900 por mês
+igual('sem mês inteiro, usa o ritmo do período', (function (x) { return [x.tipico, x.janela]; })(LF.diaADia(cortado('2026-11-19', '2026-12-18', [['2026-11-25', 500], ['2026-12-10', 400]]), HOJE)), [{ Mercado: 90000 }, 30]);
+var b5 = base(); b5.config.ate = '2026-12-18'; b5.lancamentos.push({ id: 9, data: '2026-12-20', descricao: 'Boleto', categoria: 'Mercado', valor: 50, pessoa: 'Casa', conta: 'Banco' });
+igual('venceu depois do extrato: a conferir, não atrasada', [LF.mesAtual(LF.preparar(b5), '2026-12-21').atrasadas, LF.emAberto(LF.preparar(b5), '2026-12-21', '2026-12-31').filter(function (i) { return i.conferir; }).length], [0, 1]);
+igual('lembra de mandar extrato novo', LF.recados(LF.preparar(b5), '2026-12-28').some(function (x) { return /só até 18\/12/.test(x.texto); }), true);
 
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));

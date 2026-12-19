@@ -7,11 +7,14 @@ function gerarDemo(hoje) {
 
   var plano = [
     ['Salário', 'Receitas', 'Receita', 0], ['Renda extra', 'Receitas', 'Receita', 0], ['Outras receitas', 'Receitas', 'Receita', 0],
+    ['Combustível e moto', 'Trabalho', 'Custo', 500],
     ['Moradia', 'Casa', 'Despesa', 0], ['Contas da casa', 'Casa', 'Despesa', 450],
-    ['Mercado', 'Essenciais', 'Despesa', 1100], ['Transporte', 'Essenciais', 'Despesa', 500], ['Saúde', 'Essenciais', 'Despesa', 250], ['Educação', 'Essenciais', 'Despesa', 0],
+    ['Mercado', 'Essenciais', 'Despesa', 1100], ['Saúde', 'Essenciais', 'Despesa', 250], ['Educação', 'Essenciais', 'Despesa', 0],
     ['Restaurantes e delivery', 'Estilo de vida', 'Despesa', 400], ['Lazer', 'Estilo de vida', 'Despesa', 300], ['Compras pessoais', 'Estilo de vida', 'Despesa', 350], ['Assinaturas', 'Estilo de vida', 'Despesa', 120],
-    ['Juros e tarifas', 'Dívidas e tarifas', 'Despesa', 0], ['Empréstimos', 'Dívidas e tarifas', 'Despesa', 0],
+    ['Juros e tarifas', 'Juros', 'Financeira', 0],
+    ['Financiamentos', 'Dívidas', 'Dívida', 0], ['Acordos e empréstimos', 'Dívidas', 'Dívida', 0],
     ['Reserva e investimentos', 'Guardado', 'Investimento', 0],
+    ['Empréstimo recebido', 'Dinheiro emprestado', 'Empréstimo', 0],
     ['Transferência entre contas', 'Fora da DRE', 'Neutro', 0], ['Pagamento de fatura', 'Fora da DRE', 'Neutro', 0]
   ].map(function (p) { return { categoria: p[0], grupo: p[1], tipo: p[2], orcamento: p[3] }; });
 
@@ -24,19 +27,19 @@ function gerarDemo(hoje) {
     ['P11', 'Energia', 'Contas da casa', 'Casa', 190, 'Mensal', '15'],
     ['P12', 'Água', 'Contas da casa', 'Casa', 85, 'Mensal', '20'],
     ['P13', 'Internet', 'Contas da casa', 'Casa', 110, 'Mensal', '22'],
-    ['P14', 'Financiamento da moto', 'Empréstimos', 'Beto', 420, 'Mensal', '25'],
+    ['P14', 'Financiamento da moto', 'Financiamentos', 'Beto', 420, 'Mensal', '25', '', 'V1'],
     ['P15', 'Curso online', 'Educação', 'Ana', 160, 'Mensal', '27'],
     ['P16', 'Guardar para a reserva', 'Reserva e investimentos', 'Casa', 300, 'Mensal', '29', 'M1'],
     ['P17', 'Guardar para a viagem', 'Reserva e investimentos', 'Casa', 250, 'Mensal', '12', 'M2']
   ].map(function (p) {
-    return { id: p[0], descricao: p[1], categoria: p[2], pessoa: p[3], valor: p[4], frequencia: p[5], dia: p[6], inicio: inicio, fim: '', meta: p[7] || '' };
+    return { id: p[0], descricao: p[1], categoria: p[2], pessoa: p[3], valor: p[4], frequencia: p[5], dia: p[6], inicio: inicio, fim: '', meta: p[7] || '', divida: p[8] || '' };
   });
 
-  function poe(data, descricao, categoria, valor, pessoa, conta, venc, pago, parcela, prev, meta) {
+  function poe(data, descricao, categoria, valor, pessoa, conta, venc, pago, parcela, prev, meta, divida) {
     n++;
     lanc.push({
       id: 'D' + ('000' + n).slice(-4), data: data, descricao: descricao, categoria: categoria, valor: Math.round(valor * 100) / 100,
-      pessoa: pessoa, conta: conta, vencimento: venc || data, pago: pago || '', parcela: parcela || '', previsao: prev || '', meta: meta || ''
+      pessoa: pessoa, conta: conta, vencimento: venc || data, pago: pago || '', parcela: parcela || '', previsao: prev || '', meta: meta || '', divida: divida || ''
     });
   }
   // variação sempre igual para o mesmo mês: o número não muda a cada abertura
@@ -55,7 +58,7 @@ function gerarDemo(hoje) {
       var fimJanela = u.fimDoMes(m) < hoje ? u.fimDoMes(m) : hoje;
       LF.datasDaPrevisao({ frequencia: u.limpo(p.frequencia), dia: u.limpo(p.dia), inicio: '', fim: '' }, m + '-01', fimJanela).forEach(function (d, k) {
         var fixo = p.frequencia === 'Mensal' && p.categoria !== 'Contas da casa';
-        poe(d, p.descricao, p.categoria, p.valor * (fixo ? 1 : varia(i + k, 3)), p.pessoa, p.pessoa === 'Ana' ? 'Conta da Ana' : 'Conta do Beto', d, d, '', p.id, p.meta);
+        poe(d, p.descricao, p.categoria, p.valor * (fixo ? 1 : varia(i + k, 3)), p.pessoa, p.pessoa === 'Ana' ? 'Conta da Ana' : 'Conta do Beto', d, d, '', p.id, p.meta, p.divida);
       });
     });
     [[4, 'Supermercado', 'Mercado', 285, 'Casa'], [11, 'Supermercado', 'Mercado', 240, 'Casa'], [18, 'Supermercado', 'Mercado', 310, 'Casa'], [25, 'Feira e açougue', 'Mercado', 175, 'Casa'],
@@ -68,12 +71,12 @@ function gerarDemo(hoje) {
     });
     [3, 10, 17, 24].forEach(function (x, k) {
       var d = dia(m, x);
-      if (d <= hoje) { poe(d, 'Combustível', 'Transporte', 88 * varia(i, k + 20), 'Beto', 'Conta do Beto', d, d); }
+      if (d <= hoje) { poe(d, 'Combustível', 'Combustível e moto', 88 * varia(i, k + 20), 'Beto', 'Conta do Beto', d, d); }
     });
   }
   // um mês ruim de propósito, para ver o resultado negativo
   var dc = u.mesMais(atual, -2) + '-16';
-  poe(dc, 'Conserto da moto', 'Transporte', 3100, 'Beto', 'Conta do Beto', dc, dc);
+  poe(dc, 'Conserto da moto', 'Combustível e moto', 3100, 'Beto', 'Conta do Beto', dc, dc);
   // compra parcelada: cada parcela conta no mês em que cai
   for (var q = 1; q <= 6; q++) {
     var mp = u.mesMais(atual, q - 3), v = u.mesMais(mp, 1) + '-10';
@@ -86,8 +89,17 @@ function gerarDemo(hoje) {
     { id: 'M2', nome: 'Viagem de férias', alvo: 3500, guardado: 900, desde: inicio, prazo: prazo(7) },
     { id: 'M3', nome: 'Celular novo', alvo: 1500, guardado: 400, desde: inicio, prazo: prazo(5) }];
 
+  // 1,9% ao mês: 27 parcelas de 420 valem 8.806 hoje
+  var dividas = [
+    { id: 'V1', nome: 'Financiamento da moto', credor: 'Banco Exemplo', pessoa: 'Beto', saldo: 8806, saldoEm: u.mais(hoje, 1), porMes: 420, restantes: '27', juros: 1.9, situacao: 'Em dia' },
+    { id: 'V2', nome: 'Empréstimo da família', credor: 'Família', pessoa: 'Casa', saldo: 4000, saldoEm: inicio, porMes: '', restantes: '', juros: '', situacao: 'Sem data' },
+    { id: 'V3', nome: 'Cartão antigo', credor: 'Outro Banco', pessoa: 'Beto', saldo: 3200, saldoEm: inicio, porMes: '', restantes: '', juros: '', situacao: 'Em negociação' }];
+  // uma devolução já feita para a família
+  var dev = u.mesMais(atual, -1) + '-20';
+  poe(dev, 'Devolução para a família', 'Acordos e empréstimos', 300, 'Casa', 'Conta da Ana', dev, dev, '', '', '', 'V2');
+
   return {
-    demo: true, metas: metas,
+    demo: true, metas: metas, dividas: dividas,
     config: { familia: 'Lariel', reserva: 300 },
     plano: plano, previsoes: previsoes, lancamentos: lanc.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; }),
     contas: [

@@ -46,7 +46,7 @@ with sync_playwright() as p:
     g.wait_for_selector(".heroi")
     ok("demonstração abre sem trava", not g.is_visible("#trava"))
     ok("cinco abas, sem a do robô", g.locator(".abas a").count() == 5)
-    ok("três cards no início", g.locator(".cartao").count() == 3)
+    ok("quatro cards no início", g.locator(".cartao").count() == 4)
     ok("nada passa da largura", g.evaluate("document.documentElement.scrollWidth") == 360)
     foto("1_inicio")
     bruto = g.evaluate("() => { const d = gerarDemo(new Date().toLocaleDateString('sv')); d.demo = false; return d; }")
@@ -71,7 +71,7 @@ with sync_playwright() as p:
         ok(f"tela {aba}", g.is_visible("main h1") and g.evaluate("document.documentElement.scrollWidth") == 360)
         foto("4_" + aba)
         # cada tela abre um detalhe numa folha e fecha pelo "voltar" do Android
-        g.locator({"contas": "main .toque", "previsao": ".mesprev .ver", "metas": ".meta .ver", "dre": ".legenda button"}[aba]).first.click()
+        g.locator({"contas": "main .toque", "previsao": ".mesprev .ver", "metas": ".divida .ver", "dre": ".legenda button"}[aba]).first.click()
         g.wait_for_selector("#folha[open] .valor-folha")
         g.wait_for_timeout(500)
         ok(f"detalhe em {aba}", g.evaluate("document.documentElement.scrollWidth") == 360 and g.evaluate("(d => Math.abs(d.getBoundingClientRect().bottom - innerHeight) < 2)(document.querySelector('#folha'))"))

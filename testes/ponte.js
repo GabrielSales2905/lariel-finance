@@ -4,7 +4,7 @@ function post(o) { return JSON.parse(doPost({ postData: { contents: JSON.stringi
 try {
   FOLHAS.push(new Folha('Página1'));
   instalar();
-  igual('abas criadas', FOLHAS.map(function (f) { return f.nome; }).sort(), ['Configurações', 'Contas', 'DRE', 'Lançamentos', 'Leia-me', 'Metas', 'Plano de contas', 'Previsões'].sort());
+  igual('abas criadas', FOLHAS.map(function (f) { return f.nome; }).sort(), ['Configurações', 'Contas', 'DRE', 'Dívidas', 'Lançamentos', 'Leia-me', 'Metas', 'Plano de contas', 'Previsões'].sort());
   igual('volta para pt_BR', LOCAL, 'pt_BR');
   var antes = FOLHAS.length; instalar(); igual('instalar duas vezes não mexe', FOLHAS.length, antes);
   var G = PROPS.CHAVE_gabriel, C = PROPS.CHAVE_claude, h = hoje_();
@@ -46,6 +46,12 @@ try {
   // metas
   igual('depósito para meta que não existe', post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [{ id: 'T9', data: h, categoria: 'Mercado', valor: 1, meta: 'M99' }] }).erro, 'linhas_invalidas');
   igual('meta sem valor é recusada', post({ acao: 'gravar', chave: C, aba: 'metas', linhas: [{ id: 'M8', nome: 'X' }] }).erro, 'linhas_invalidas');
+  igual('dívida sem valor é recusada', post({ acao: 'gravar', chave: C, aba: 'dividas', linhas: [{ id: 'V8', nome: 'X', saldoEm: h }] }).erro, 'linhas_invalidas');
+  igual('parcela de dívida que não existe', post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [{ id: 'T9', data: h, categoria: 'Mercado', valor: 1, divida: 'V99' }] }).erro, 'linhas_invalidas');
+  SS.deleteSheet(SS.getSheetByName('Dívidas'));
+  igual('planilha de antes das dívidas continua lendo', [post({ acao: 'dados', chave: G }).dados.dividas, LF.dividas(LF.preparar(lerTudo_()), h).total], [[], 0]);
+  post({ acao: 'gravar', chave: C, aba: 'dividas', periodo: { inicio: '2026-09-01', ate: '2026-12-18' }, linhas: [{ id: 'V1', nome: 'Moto', saldo: 900, saldoEm: h, porMes: 100, restantes: 10, juros: 1.9, situacao: 'Em dia' }] });
+  igual('e ganha a aba e o período ao gravar', [lerAba_('dividas')[0].juros, lerAba_('dividas')[0].restantes, lerTudo_().config.inicio, lerTudo_().config.ate], [1.9, '10', '2026-09-01', '2026-12-18']);
   SS.deleteSheet(SS.getSheetByName('Metas'));
   igual('planilha antiga, sem a aba, continua lendo', post({ acao: 'dados', chave: G }).dados.metas, []);
   igual('e ganha a aba ao gravar', [post({ acao: 'gravar', chave: C, aba: 'metas', linhas: [{ id: 'M1', nome: 'Carro', alvo: 100, guardado: 5, desde: h, prazo: h }] }).gravadas, lerAba_('metas')[0].nome, LOCAL], [1, 'Carro', 'pt_BR']);

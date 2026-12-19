@@ -46,6 +46,15 @@ var LF = (function () {
     return (neg && a > 0 ? '\u2212' : '') + txt;
   }
 
+  // ---------- tipos do plano de contas ----------
+  /*
+   * receita, custo (trabalhar, COGS), despesa (viver, SG&A) e financeira (juros) formam o resultado.
+   * Fora dele: divida (devolver o que se deve), investimento (guardar) e emprestimo (dinheiro que entra e terá de voltar).
+   * neutro não conta em lugar nenhum: transferência entre contas e pagamento de fatura.
+   */
+  function gasto(t) { return t === 'custo' || t === 'despesa' || t === 'financeira'; }
+  function entra(t) { return t === 'receita' || t === 'emprestimo'; }
+
   // ---------- preparação ----------
   function preparar(bruto) {
     var plano = (bruto.plano || []).map(function (p) {
@@ -63,14 +72,14 @@ var LF = (function () {
       return {
         id: String(l.id || ''), data: l.data, descricao: l.descricao || '', categoria: l.categoria || '',
         tipo: tipo(l.categoria, l.descricao), valor: cent(l.valor), pessoa: l.pessoa || 'Casa', conta: l.conta || '',
-        vencimento: l.vencimento || l.data, pago: l.pago || '', parcela: l.parcela || '', previsao: String(l.previsao || ''), meta: String(l.meta || '')
+        vencimento: l.vencimento || l.data, pago: l.pago || '', parcela: l.parcela || '', previsao: String(l.previsao || ''), meta: String(l.meta || ''), divida: String(l.divida || ''), juros: 0
       };
     }).filter(function (l) { return l.data; });
     var prev = (bruto.previsoes || []).map(function (p) {
       return {
         id: String(p.id || ''), descricao: p.descricao || '', categoria: p.categoria || '', tipo: tipo(p.categoria, p.descricao),
         pessoa: p.pessoa || 'Casa', valor: cent(p.valor), frequencia: limpo(p.frequencia), dia: limpo(p.dia),
-        inicio: p.inicio || '', fim: p.fim || '', meta: String(p.meta || '')
+        inicio: p.inicio || '', fim: p.fim || '', meta: String(p.meta || ''), divida: String(p.divida || '')
       };
     });
     var contas = (bruto.contas || []).map(function (c) {
@@ -79,10 +88,56 @@ var LF = (function () {
     var metas = (bruto.metas || []).map(function (m) {
       return { id: String(m.id || ''), nome: m.nome || '', alvo: cent(m.alvo), inicial: cent(m.guardado), desde: m.desde || '', prazo: m.prazo || '' };
     }).filter(function (m) { return m.id && m.alvo > 0; });
-    return {
-      config: { familia: (bruto.config || {}).familia || 'Lariel', reserva: cent((bruto.config || {}).reserva) },
-      plano: plano, porCategoria: porCategoria, lancamentos: lanc, previsoes: prev, contas: contas, metas: metas, avisos: avisos
+    var dividas = (bruto.dividas || []).map(function (d) {
+      var r = { id: String(d.id || ''), nome: d.nome || '', credor: d.credor || '', pessoa: d.pessoa || 'Casa', saldoEm: d.saldoEm || '', parcela: cent(d.porMes),
+        restantes: parseInt(d.restantes, 10) || 0, taxa: (Number(d.juros) || 0) / 100, situacao: limpo(d.situacao), inicial: cent(d.saldo) };
+      r.semJuros = !r.inicial && r.parcela > 0; // só as parcelas são conhecidas: o total já vem com os juros dentro
+      if (r.semJuros) { r.inicial = r.parcela * r.restantes; r.taxa = 0; }
+      return r;
+    }).filter(function (d) { return d.id; });
+    var cfg = bruto.config || {}, db = {
+      config: { familia: cfg.familia || 'Lariel', reserva: cent(cfg.reserva), inicio: cfg.inicio || '', ate: cfg.ate || '' },
+      plano: plano, porCategoria: porCategoria, lancamentos: lanc, previsoes: prev, contas: contas, metas: metas, dividas: dividas, avisos: avisos
     };
+    dividas.forEach(function (d) { abrirDivida(db, d); });
+    return db;
+  }
+
+  /*
+   * Separa, em cada parcela, o juro (despesa) do que abate a dívida.
+   * Parte do saldo informado: anda para a frente nos pagamentos de depois e para trás nos de antes.
+   */
+  function abrirDivida(db, d) {
+    var ls = db.lancamentos.filter(function (l) { return l.divida === d.id && (l.tipo === 'divida' || l.tipo === 'emprestimo'); })
+      .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    var s = d.inicial, i;
+    d.ultimo = '';
+    ls.filter(function (l) { return l.data >= d.saldoEm; }).forEach(function (l) {
+      if (l.tipo === 'emprestimo') { s += l.valor; return; }
+      l.juros = Math.min(l.valor, Math.round(s * d.taxa)); s -= l.valor - l.juros; d.ultimo = l.data;
+    });
+    d.resta = Math.max(0, s); s = d.inicial;
+    var antes = ls.filter(function (l) { return l.data < d.saldoEm; });
+    for (i = antes.length - 1; i >= 0; i--) {
+      if (antes[i].tipo === 'emprestimo') { s = Math.max(0, s - antes[i].valor); continue; }
+      var cheio = Math.round((s + antes[i].valor) / (1 + d.taxa));
+      antes[i].juros = Math.max(0, Math.min(antes[i].valor, s + antes[i].valor - cheio)); s = cheio;
+    }
+    db.previsoes.forEach(function (p) {
+      if (p.divida !== d.id || p.tipo !== 'divida') { return; }
+      p.desde = d.ultimo ? mais(d.ultimo, 1) : d.saldoEm || p.inicio;
+      if (!p.fim && d.restantes && d.saldoEm) { // acabou a última parcela, acabou a previsão
+        var ds = datasDaPrevisao(p, d.saldoEm, mais(d.saldoEm, d.restantes * 31 + 62));
+        if (ds.length >= d.restantes) { p.fim = ds[d.restantes - 1]; }
+      }
+    });
+  }
+  function jurosPrevisto(db, p, data) {
+    var d = p.divida && db.dividas.filter(function (x) { return x.id === p.divida; })[0];
+    if (!d || !d.taxa) { return 0; }
+    var n = data > p.desde ? datasDaPrevisao(p, p.desde, mais(data, -1)).length : 0, s = d.resta;
+    while (n-- > 0 && s > 0) { s -= p.valor - Math.min(p.valor, Math.round(s * d.taxa)); }
+    return Math.min(p.valor, Math.max(0, Math.round(s * d.taxa)));
   }
 
   // ---------- previsões ----------
@@ -147,6 +202,7 @@ var LF = (function () {
       });
     }
     passo(function (p, l) { return l.x.previsao && l.x.previsao === p.x.id; });
+    passo(function (p, l) { return !l.x.previsao && l.x.divida && l.x.tipo === 'divida' && l.x.divida === p.x.divida; }); // o banco dá outro nome à parcela
     passo(function (p, l) {
       return !l.x.previsao && l.cat === p.cat && l.pes === p.pes && (p.x.tipo === 'receita' || l.des === p.des);
     });
@@ -165,7 +221,7 @@ var LF = (function () {
     db.lancamentos.forEach(function (l) {
       if (!l.pago || l.pago > hoje || l.tipo === 'neutro') { return; }
       var c = porConta[limpo(l.conta)], desde = (c && c.saldoEm) || ref;
-      if (l.pago >= desde) { total += l.tipo === 'receita' ? l.valor : -l.valor; }
+      if (l.pago >= desde) { total += entra(l.tipo) ? l.valor : -l.valor; }
     });
     return { total: total, desde: ref };
   }
@@ -176,13 +232,15 @@ var LF = (function () {
     db.contas.forEach(function (c) { if (c.tipo === 'cartao') { cartoes[limpo(c.conta)] = true; } });
     function junta(o) {
       o.atrasado = o.data < hoje;
+      // venceu depois do último extrato: pode já ter sido pago, só não chegou na planilha
+      o.conferir = o.atrasado && !!db.config.ate && o.data > db.config.ate;
       if (o.data <= ate) { itens.push(o); }
     }
     db.lancamentos.forEach(function (l) {
       if (l.tipo === 'neutro' || (l.pago && l.pago <= hoje)) { return; }
       junta({
         data: l.vencimento, descricao: l.descricao, categoria: l.categoria, pessoa: l.pessoa, valor: l.valor,
-        entrada: l.tipo === 'receita', conta: l.conta, cartao: !!cartoes[limpo(l.conta)], parcela: l.parcela, previsto: false
+        entrada: entra(l.tipo), tipo: l.tipo, conta: l.conta, cartao: !!cartoes[limpo(l.conta)], parcela: l.parcela, previsto: false
       });
     });
     casar(db, mais(hoje, -DIAS_ATRASO), ate).forEach(function (o) {
@@ -190,7 +248,7 @@ var LF = (function () {
       if (o.lancamento || p.tipo === 'neutro') { return; }
       junta({
         data: o.data, descricao: p.descricao, categoria: p.categoria, pessoa: p.pessoa, valor: p.valor,
-        entrada: p.tipo === 'receita', conta: '', cartao: false, parcela: '', previsto: true
+        entrada: entra(p.tipo), tipo: p.tipo, conta: '', cartao: false, parcela: '', previsto: true
       });
     });
     itens.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor; });
@@ -206,7 +264,7 @@ var LF = (function () {
       if (!faturas[k]) {
         faturas[k] = {
           data: i.data, descricao: 'Fatura ' + i.conta, categoria: 'Cartão', pessoa: i.pessoa, valor: 0, entrada: false,
-          conta: i.conta, cartao: true, previsto: false, atrasado: i.atrasado, pago: i.pago, itens: []
+          conta: i.conta, cartao: true, previsto: false, atrasado: i.atrasado, conferir: i.conferir, pago: i.pago, itens: []
         };
         r.push(faturas[k]);
       }
@@ -227,7 +285,7 @@ var LF = (function () {
   function projetar(db, hoje, ate) {
     var s = saldoHoje(db, hoje).total, itens = emAberto(db, hoje, ate), porDia = {}, dias = [], menor = null, negativo = '';
     itens.forEach(function (i) {
-      if (i.entrada && i.atrasado) { return; }
+      if (i.entrada && i.atrasado && !i.conferir) { return; }
       var d = i.data < hoje ? hoje : i.data;
       porDia[d] = (porDia[d] || 0) + (i.entrada ? i.valor : -i.valor);
     });
@@ -242,12 +300,12 @@ var LF = (function () {
 
   function mesAtual(db, hoje) {
     var fim = fimDoMes(mesDe(hoje)), pr = projetar(db, hoje, fim), saldo = saldoHoje(db, hoje);
-    var receber = soma(pr.itens, function (i) { return i.entrada && !i.atrasado; });
+    var receber = soma(pr.itens, function (i) { return i.entrada && (!i.atrasado || i.conferir); });
     var pagar = soma(pr.itens, function (i) { return !i.entrada; });
     return {
       mes: mesDe(hoje), fim: fim, saldo: saldo.total, saldoDesde: saldo.desde, aReceber: receber, aPagar: pagar,
-      atrasadas: soma(pr.itens, function (i) { return !i.entrada && i.atrasado; }),
-      receitasAtrasadas: soma(pr.itens, function (i) { return i.entrada && i.atrasado; }),
+      atrasadas: soma(pr.itens, function (i) { return !i.entrada && i.atrasado && !i.conferir; }),
+      receitasAtrasadas: soma(pr.itens, function (i) { return i.entrada && i.atrasado && !i.conferir; }),
       noFim: saldo.total + receber - pagar, negativoEm: pr.negativoEm, menor: pr.menor,
       cobre: !pr.negativoEm && saldo.total + receber - pagar >= 0
     };
@@ -271,54 +329,52 @@ var LF = (function () {
   }
 
   // ---------- DRE ----------
-  function dre(db, mes, hoje) {
-    var grupos = [], indice = {}, linhas = {};
-    db.plano.forEach(function (p) {
-      if (p.tipo === 'neutro') { return; }
-      if (!indice[p.grupo]) {
-        indice[p.grupo] = { nome: p.grupo, tipo: p.tipo, realizado: 0, previsto: 0, categorias: [] };
-        grupos.push(indice[p.grupo]);
-      }
-      var l = { nome: p.categoria, realizado: 0, previsto: 0, orcamento: p.orcamento };
-      indice[p.grupo].categorias.push(l);
-      linhas[limpo(p.categoria)] = { linha: l, grupo: indice[p.grupo] };
-    });
-    function poe(cat, tipo, valor, feito) {
-      var x = linhas[limpo(cat)];
-      if (!x) {
-        if (!indice['Sem categoria']) {
-          indice['Sem categoria'] = { nome: 'Sem categoria', tipo: 'despesa', realizado: 0, previsto: 0, categorias: [] };
-          grupos.push(indice['Sem categoria']);
-        }
-        var l = { nome: cat || 'Sem categoria', realizado: 0, previsto: 0, orcamento: 0 };
-        indice['Sem categoria'].categorias.push(l);
-        x = linhas[limpo(cat)] = { linha: l, grupo: indice['Sem categoria'] };
-      }
-      x.linha.previsto += valor; x.grupo.previsto += valor;
-      if (feito) { x.linha.realizado += valor; x.grupo.realizado += valor; }
+  var JUROS = 'Juros dentro das parcelas';
+  /*
+   * realizado: já aconteceu. previsto: soma as contas e receitas que faltam.
+   * projetado: soma também o dia a dia estimado (só quando o mês típico, dd, é informado).
+   */
+  function dre(db, mes, hoje, dd) {
+    var grupos = [], indice = {}, linhas = {}, atual = mesDe(hoje);
+    function grupo(nome, tipo) {
+      if (!indice[nome]) { indice[nome] = { nome: nome, tipo: tipo, realizado: 0, previsto: 0, projetado: 0, categorias: [] }; grupos.push(indice[nome]); }
+      return indice[nome];
     }
+    function linha(cat, tipo, nomeGrupo, limite) {
+      var g = grupo(nomeGrupo, tipo), l = { nome: cat, realizado: 0, previsto: 0, projetado: 0, orcamento: limite || 0 };
+      g.categorias.push(l);
+      return (linhas[limpo(cat)] = { linha: l, grupo: g });
+    }
+    db.plano.forEach(function (p) { if (p.tipo !== 'neutro') { linha(p.categoria, p.tipo, p.grupo, p.orcamento); } });
+    function poe(cat, valor, campos) {
+      var x = linhas[limpo(cat)] || (cat === JUROS ? linha(JUROS, 'financeira', 'Juros') : linha(cat || 'Sem categoria', 'despesa', 'Sem categoria'));
+      campos.forEach(function (c) { x.linha[c] += valor; x.grupo[c] += valor; });
+    }
+    function parcela(cat, valor, juros, campos) { poe(cat, valor - juros, campos); if (juros) { poe(JUROS, juros, campos); } }
     db.lancamentos.forEach(function (l) {
-      if (l.tipo !== 'neutro' && mesDe(l.data) === mes) { poe(l.categoria, l.tipo, l.valor, l.data <= hoje); }
+      if (l.tipo !== 'neutro' && mesDe(l.data) === mes) { parcela(l.categoria, l.valor, l.juros, l.data <= hoje ? ['realizado', 'previsto', 'projetado'] : ['previsto', 'projetado']); }
     });
-    if (mes >= mesDe(hoje)) {
+    if (mes >= atual) {
       casar(db, mes + '-01', fimDoMes(mes)).forEach(function (o) {
         var p = o.previsao;
-        if (o.lancamento || p.tipo === 'neutro' || (p.tipo === 'receita' && o.data < hoje)) { return; }
-        poe(p.categoria, p.tipo, p.valor, false);
+        if (o.lancamento || p.tipo === 'neutro') { return; }
+        if (entra(p.tipo) && o.data < hoje && !(db.config.ate && o.data > db.config.ate)) { return; }
+        parcela(p.categoria, p.valor, jurosPrevisto(db, p, o.data), ['previsto', 'projetado']);
       });
+      if (dd) { var e = aindaGasta(dd, mes); Object.keys(e).forEach(function (c) { poe(c, e[c], ['projetado']); }); }
     }
     function total(tipo, campo) {
       return grupos.reduce(function (t, g) { return t + (g.tipo === tipo ? g[campo] : 0); }, 0);
     }
     function fecha(campo) {
-      var r = total('receita', campo), d = total('despesa', campo), i = total('investimento', campo);
-      return { receitas: r, despesas: d, resultado: r - d, guardado: i, sobra: r - d - i };
+      var r = total('receita', campo), c = total('custo', campo), v = total('despesa', campo), f = total('financeira', campo), d = total('divida', campo), i = total('investimento', campo), e = total('emprestimo', campo);
+      return { receitas: r, custos: c, bruto: r - c, viver: v, operacional: r - c - v, financeiras: f, despesas: c + v + f, resultado: r - c - v - f, dividas: d, saldoMes: r - c - v - f - d, guardado: i, emprestado: e, sobra: r - c - v - f - d - i + e };
     }
-    return { mes: mes, aberto: mes >= mesDe(hoje), grupos: grupos, realizado: fecha('realizado'), previsto: fecha('previsto') };
+    return { mes: mes, aberto: mes >= atual, grupos: grupos, realizado: fecha('realizado'), previsto: fecha('previsto'), projetado: fecha('projetado') };
   }
 
   function despesasDoMes(db, mes, hoje) {
-    return db.lancamentos.filter(function (l) { return l.tipo === 'despesa' && mesDe(l.data) === mes && l.data <= hoje; });
+    return db.lancamentos.filter(function (l) { return gasto(l.tipo) && mesDe(l.data) === mes && l.data <= hoje; });
   }
   function porPessoa(db, mes, hoje) {
     var t = {};
@@ -328,7 +384,7 @@ var LF = (function () {
   function porCategoria(db, mes, hoje) {
     var t = {};
     despesasDoMes(db, mes, hoje).forEach(function (l) { t[l.categoria] = (t[l.categoria] || 0) + l.valor; });
-    db.plano.forEach(function (p) { if (p.tipo === 'despesa' && p.orcamento > 0 && !t[p.categoria]) { t[p.categoria] = 0; } });
+    db.plano.forEach(function (p) { if (gasto(p.tipo) && p.orcamento > 0 && !t[p.categoria]) { t[p.categoria] = 0; } });
     return Object.keys(t).map(function (k) {
       return { nome: k, valor: t[k], orcamento: (db.porCategoria[limpo(k)] || {}).orcamento || 0 };
     }).sort(function (a, b) { return b.valor - a.valor; });
@@ -343,7 +399,7 @@ var LF = (function () {
     var cart = {};
     db.contas.forEach(function (c) { if (c.tipo === 'cartao') { cart[limpo(c.conta)] = true; } });
     return agruparFaturas(db.lancamentos.filter(function (l) {
-      return l.tipo !== 'neutro' && l.tipo !== 'receita' && l.pago && l.pago <= hoje && mesDe(l.pago) === mes;
+      return l.tipo !== 'neutro' && !entra(l.tipo) && l.pago && l.pago <= hoje && mesDe(l.pago) === mes;
     }).map(function (l) {
       return {
         data: l.pago, descricao: l.descricao, categoria: l.categoria, pessoa: l.pessoa, valor: l.valor, entrada: false,
@@ -403,24 +459,80 @@ var LF = (function () {
     });
   }
 
+  // ---------- dívidas ----------
+  function dividas(db, hoje) {
+    var lista = db.dividas.map(function (d) {
+      var pagas = 0, saldo = d.inicial, pago = 0, prox = null;
+      db.lancamentos.forEach(function (l) {
+        if (l.divida !== d.id || !l.pago || l.pago > hoje) { return; }
+        if (l.tipo === 'divida') { pago += l.valor; }
+        if (l.data < d.saldoEm) { return; }
+        if (l.tipo === 'divida') { saldo -= l.valor - l.juros; pagas++; } else if (l.tipo === 'emprestimo') { saldo += l.valor; }
+      });
+      saldo = Math.max(0, saldo);
+      var prev = db.previsoes.filter(function (p) { return p.divida === d.id && p.tipo === 'divida'; });
+      if (prev.length) {
+        casar(db, mais(hoje, -DIAS_ATRASO), mais(hoje, 62)).forEach(function (o) {
+          if (prox || prev.indexOf(o.previsao) < 0 || (d.saldoEm && o.data < d.saldoEm) || (o.lancamento && o.lancamento.pago && o.lancamento.pago <= hoje)) { return; }
+          prox = { data: o.data, valor: o.lancamento ? o.lancamento.valor : o.previsao.valor };
+        });
+      }
+      var r = { id: d.id, nome: d.nome, credor: d.credor, pessoa: d.pessoa, saldo: saldo, pago: pago, parcela: prox ? prox.valor : 0, proxima: prox ? prox.data : '',
+        restantes: Math.max(0, d.restantes - pagas), taxa: d.taxa, jurosMes: Math.round(saldo * d.taxa), semJuros: d.semJuros, situacao: d.situacao, termina: '', tom: 'neutro',
+        parte: pago ? pago / (pago + saldo) : 0 };
+      if (prox && r.restantes) { r.termina = mesMais(mesDe(prox.data), r.restantes - 1); }
+      if (!saldo) { r.grupo = 'quitada'; r.tom = 'bom'; r.texto = 'Quitada.'; }
+      else if (prox) {
+        r.grupo = 'parcelada'; r.tom = 'bom';
+        r.texto = r.restantes ? (r.restantes === 1 ? 'Falta 1 parcela' : 'Faltam ' + r.restantes + ' parcelas') + ' de ' + grana(prox.valor, true) + '. Acaba em ' + mesAno(r.termina) + '.' : grana(prox.valor, true) + ' por mês.';
+      } else if (/negocia|atras/.test(d.situacao)) { r.grupo = 'negociar'; r.tom = 'atencao'; r.texto = (/negocia/.test(d.situacao) ? 'Em negociação' : 'Atrasada') + '. Fora da previsão até haver um acordo.'; }
+      else { r.grupo = 'sem_data'; r.texto = 'Sem data combinada para devolver.'; }
+      return r;
+    });
+    var abertas = lista.filter(function (x) { return x.saldo > 0; }), renda = dre(db, mesMais(mesDe(hoje), 1), hoje).previsto.receitas;
+    function junta(campo) { return abertas.reduce(function (t, x) { return t + x[campo]; }, 0); }
+    return { lista: lista, total: junta('saldo'), porMes: junta('parcela'), jurosMes: junta('jurosMes'), renda: renda, parte: renda ? junta('parcela') / renda : 0 };
+  }
+  /* Cabe uma parcela nova? Olha os 3 meses seguintes, já com o dia a dia e as metas. */
+  function simularParcela(db, hoje, valor, pv) {
+    pv = pv || previsao(db, hoje, 3);
+    var ms = pv.meses.map(function (x) { return { mes: x.mes, sobra: x.resultado - x.guardado - valor }; }), menor = null, atual = mesDe(hoje);
+    pv.dias.forEach(function (d) {
+      var n = (+d.data.slice(0, 4) - +atual.slice(0, 4)) * 12 + (+d.data.slice(5, 7)) - (+atual.slice(5, 7)), s = d.saldo - n * valor;
+      if (!menor || s < menor.saldo) { menor = { data: d.data, saldo: s }; }
+    });
+    var vermelho = ms.filter(function (x) { return x.sobra < 0; });
+    return { valor: valor, meses: ms, menor: menor, cabe: menor.saldo < 0 ? 'nao' : vermelho.length || menor.saldo < db.config.reserva ? 'aperta' : 'sim' };
+  }
+
   // ---------- próximos meses ----------
   /*
    * Gasto do dia a dia num mês típico: a mediana dos últimos 3 meses fechados, por categoria.
    * Mediana, e não média, para um conserto fora do comum não virar rotina.
    * Fica de fora o que já é contado à parte: conta prevista e compra parcelada.
+   * Mês cortado no começo dos extratos não serve de exemplo: pareceria barato demais.
    */
   function diaADia(db, hoje) {
-    var atual = mesDe(hoje), ms = meses(db, hoje).filter(function (m) { return m < atual; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length };
-    casar(db, (ms[0] || atual) + '-01', fimDoMes(atual)).forEach(function (o) { if (o.lancamento) { fixos.push(o.lancamento); } });
+    var atual = mesDe(hoje), ini = db.config.inicio, cheio = !ini ? '' : ini.slice(8) === '01' ? mesDe(ini) : mesMais(mesDe(ini), 1);
+    var ms = meses(db, hoje).filter(function (m) { return m < atual && m >= cheio; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length, janela: 0 };
+    var corte = db.config.ate && db.config.ate < hoje ? db.config.ate : hoje, solto = {};
+    casar(db, (ms[0] || (ini ? mesDe(ini) : atual)) + '-01', fimDoMes(atual)).forEach(function (o) { if (o.lancamento) { fixos.push(o.lancamento); } });
     db.lancamentos.forEach(function (l) {
-      if (l.tipo !== 'despesa' || l.parcela || l.previsao || fixos.indexOf(l) >= 0) { return; }
+      if (!gasto(l.tipo) || l.parcela || l.previsao || fixos.indexOf(l) >= 0) { return; }
+      if (!ms.length && ini && l.data >= ini && l.data <= corte) { solto[l.categoria] = (solto[l.categoria] || 0) + l.valor; }
       var m = r.doMes[mesDe(l.data)] = r.doMes[mesDe(l.data)] || {};
       m[l.categoria] = (m[l.categoria] || 0) + l.valor;
     });
+    var n = ini ? dif(ini, corte) + 1 : 0;
+    if (!ms.length && n >= 14) { // nenhum mês inteiro ainda: leva o ritmo do período para 30 dias
+      r.janela = n;
+      Object.keys(solto).forEach(function (c) { var x = Math.round(solto[c] / n * 30); if (x > 0) { r.tipico[c] = x; } });
+      return r;
+    }
     if (!ms.length) { // sem histórico, vale o limite do plano de contas
       var prevista = {};
       db.previsoes.forEach(function (p) { prevista[limpo(p.categoria)] = 1; });
-      db.plano.forEach(function (p) { if (p.tipo === 'despesa' && p.orcamento && !prevista[limpo(p.categoria)]) { r.tipico[p.categoria] = p.orcamento; } });
+      db.plano.forEach(function (p) { if (gasto(p.tipo) && p.orcamento && !prevista[limpo(p.categoria)]) { r.tipico[p.categoria] = p.orcamento; } });
       return r;
     }
     var cats = {};
@@ -432,44 +544,56 @@ var LF = (function () {
     });
     return r;
   }
+  /* Quanto do mês típico ainda falta gastar no mês, por categoria. */
+  function aindaGasta(dd, mes) {
+    var ja = dd.doMes[mes] || {}, e = {};
+    Object.keys(dd.tipico).forEach(function (c) { var x = Math.max(0, dd.tipico[c] - (ja[c] || 0)); if (x) { e[c] = x; } });
+    return e;
+  }
   /*
-   * Mês atual e os n seguintes. Resultado = receitas previstas - contas e parcelas - dia a dia estimado.
+   * Mês atual e os n seguintes. Resultado = receitas - contas e parcelas - dia a dia estimado.
+   * As parcelas de dívida entram inteiras aqui: é o que sobra no bolso. Na DRE só o juro é despesa.
    * No saldo, o dia a dia sai um pouco por dia, mesmo se for no cartão: erra para o lado seguro.
    */
   function previsao(db, hoje, n) {
     var atual = mesDe(hoje), ultimo = mesMais(atual, n || 3), dd = diaADia(db, hoje), pr = projetar(db, hoje, fimDoMes(ultimo)), lista = [], porMes = {};
     for (var m = atual; m <= ultimo; m = mesMais(m, 1)) {
-      var d = dre(db, m, hoje), ja = dd.doMes[m] || {}, est = {}, total = 0;
-      Object.keys(dd.tipico).forEach(function (c) { var x = Math.max(0, dd.tipico[c] - (ja[c] || 0)); if (x) { est[c] = x; total += x; } });
-      var cats = [];
+      var d = dre(db, m, hoje, dd), x = d.previsto, total = d.projetado.despesas - x.despesas, cats = [];
       d.grupos.forEach(function (g) {
-        g.categorias.forEach(function (c) {
-          var e = est[c.nome] || 0;
-          if (c.previsto || e) { cats.push({ nome: c.nome, tipo: g.tipo, valor: c.previsto + e, estimado: e }); }
-        });
+        g.categorias.forEach(function (c) { if (c.projetado) { cats.push({ nome: c.nome, tipo: g.tipo, valor: c.projetado, estimado: c.projetado - c.previsto }); } });
       });
-      porMes[m] = { mes: m, receitas: d.previsto.receitas, contas: d.previsto.despesas, diaADia: total, resultado: d.previsto.resultado - total, guardado: d.previsto.guardado,
-        saldoFim: 0, menor: null, categorias: cats, dias: m === atual ? dif(hoje, fimDoMes(m)) + 1 : ultimoDia(m) };
+      porMes[m] = { mes: m, receitas: x.receitas, contas: x.despesas + x.dividas, dividas: x.dividas, diaADia: total, resultado: x.saldoMes - total, guardado: x.guardado, dre: d,
+        saldoFim: 0, menor: null, categorias: cats, dias: m === atual ? dif(hoje, fimDoMes(m)) + 1 : ultimoDia(m),
+        fluxo: { inicio: 0, entra: 0, emprestado: 0, gastos: 0, diaADia: total, dividas: 0, guardado: 0, fim: 0 } };
       lista.push(porMes[m]);
     }
-    var gasto = 0, k = 0, mes = '', menor = null, negativo = '';
+    // caixa: conta na data em que o dinheiro se move (a compra no cartão sai no dia da fatura)
+    pr.itens.forEach(function (i) {
+      if (i.entrada && i.atrasado && !i.conferir) { return; }
+      var f = porMes[mesDe(i.data < hoje ? hoje : i.data)].fluxo;
+      f[i.tipo === 'receita' ? 'entra' : i.tipo === 'emprestimo' ? 'emprestado' : i.tipo === 'divida' ? 'dividas' : i.tipo === 'investimento' ? 'guardado' : 'gastos'] += i.valor;
+    });
+    var ja = 0, k = 0, mes = '', menor = null, negativo = '';
     var dias = pr.dias.map(function (x) {
       var pm = porMes[mesDe(x.data)];
-      if (pm.mes !== mes) { if (mes) { gasto += porMes[mes].diaADia; } mes = pm.mes; k = 0; }
+      if (pm.mes !== mes) { if (mes) { ja += porMes[mes].diaADia; } mes = pm.mes; k = 0; }
       k++;
-      var y = { data: x.data, movimento: x.movimento, saldo: x.saldo - gasto - Math.round(pm.diaADia * k / pm.dias) };
+      var y = { data: x.data, movimento: x.movimento, saldo: x.saldo - ja - Math.round(pm.diaADia * k / pm.dias) };
       pm.saldoFim = y.saldo;
       if (!pm.menor || y.saldo < pm.menor.saldo) { pm.menor = { data: y.data, saldo: y.saldo }; }
       if (!menor || y.saldo < menor.saldo) { menor = { data: y.data, saldo: y.saldo }; }
       if (y.saldo < 0 && !negativo) { negativo = y.data; }
       return y;
     });
-    return { atual: lista[0], meses: lista.slice(1), dias: dias, menor: menor, negativoEm: negativo, historico: dd.meses };
+    var caixa = saldoHoje(db, hoje).total;
+    lista.forEach(function (x) { x.fluxo.inicio = caixa; x.fluxo.fim = caixa = x.saldoFim; });
+    return { atual: lista[0], meses: lista.slice(1), dias: dias, menor: menor, negativoEm: negativo, historico: dd.meses, janela: dd.janela };
   }
 
   // ---------- avisos automáticos ----------
   function recados(db, hoje) {
     var r = [], m = mesAtual(db, hoje), s = semana(db, hoje), mes = mesDe(hoje), ant = mesMais(mes, -1);
+    if (db.config.ate && dif(db.config.ate, hoje) > 8) { r.push({ tom: 'atencao', texto: 'Os extratos vão só até ' + br(db.config.ate) + '. Está na hora de mandar os novos.' }); }
     if (m.negativoEm) {
       r.push({ tom: 'ruim', texto: 'O saldo fica negativo em ' + br(m.negativoEm) + '. Vale adiar algum gasto ou antecipar um recebimento.' });
     } else if (s.aperto.saldo < 0) {
@@ -496,6 +620,7 @@ var LF = (function () {
     // compara o mesmo pedaço dos dois meses, para não comparar meio mês com mês inteiro
     var corte = ant + '-' + p2(Math.min(+hoje.slice(8, 10), ultimoDia(ant)));
     var agora = soma(despesasDoMes(db, mes, hoje)), antes = soma(despesasDoMes(db, ant, corte));
+    if (db.config.inicio > ant + '-01') { antes = 0; } // o mês anterior está incompleto: não dá para comparar
     if (antes > 0 && Math.abs(agora - antes) / antes >= 0.05) {
       var menos = agora < antes;
       r.push({ tom: menos ? 'bom' : 'atencao', texto: 'Até hoje vocês gastaram ' + grana(Math.abs(agora - antes), true) + (menos ? ' a menos' : ' a mais') + ' do que no mesmo ponto de ' + nomeMes(ant) + '.' });
@@ -506,7 +631,7 @@ var LF = (function () {
 
   // ---------- perguntas que o próprio cálculo responde ----------
   var APELIDOS = {
-    mercado: ['mercado', 'supermercado', 'feira', 'compras de casa'], transporte: ['gasolina', 'combustivel', 'uber', 'transporte', 'moto', 'carro'],
+    combustivel: ['gasolina', 'combustivel', 'posto'], mercado: ['mercado', 'supermercado', 'feira', 'compras de casa'], transporte: ['gasolina', 'combustivel', 'uber', 'transporte', 'moto', 'carro'],
     restaurantes: ['ifood', 'delivery', 'restaurante', 'lanche', 'pizza', 'comer fora'], lazer: ['lazer', 'cinema', 'passeio', 'viagem'],
     saude: ['farmacia', 'remedio', 'medico', 'saude'], assinaturas: ['assinatura', 'netflix', 'streaming', 'spotify'],
     moradia: ['aluguel', 'condominio', 'moradia'], contas: ['luz', 'energia', 'agua', 'internet', 'gas']
@@ -544,6 +669,23 @@ var LF = (function () {
   function responder(db, hoje, pergunta) {
     var q = limpo(pergunta), m = mesAtual(db, hoje), cat, mes, v;
     function ok(texto, tom) { return { texto: texto, tom: tom || 'neutro' }; }
+
+    // "cabe um acordo de 350 por mês?"
+    if (/parcela|prestac|acordo|por mes/.test(q) && /cabe|posso|podemos|da pra|da para|consigo|conseguimos/.test(q)) {
+      v = acharValor(q.replace(/\b\d+ ?(x|vezes|parcelas|prestacoes)\b|\bdia \d+/g, ''));
+      if (v > 0) {
+        var sp = simularParcela(db, hoje, v), pior = sp.meses.reduce(function (a, b) { return b.sobra < a.sobra ? b : a; });
+        if (sp.cabe === 'nao') { return ok('Não cabe. Com mais ' + grana(v) + ' por mês, o saldo chega a ' + grana(sp.menor.saldo, true) + ' em ' + br(sp.menor.data) + '.', 'ruim'); }
+        if (sp.cabe === 'aperta') { return ok('Aperta. ' + (pior.sobra < 0 ? nomeMes(pior.mes).replace(/^./, function (c) { return c.toUpperCase(); }) + ' fecharia faltando ' + grana(-pior.sobra, true) + '.' : 'Em ' + br(sp.menor.data) + ' o saldo fica em ' + grana(sp.menor.saldo, true) + ', abaixo da reserva.'), 'atencao'); }
+        return ok('Cabe. Com mais ' + grana(v) + ' por mês, ' + nomeMes(pior.mes) + ' ainda fecha sobrando ' + grana(pior.sobra, true) + ', já com as metas e o dia a dia.', 'bom');
+      }
+    }
+
+    if (/\bdividas?\b|\bdev(emos|endo|o)\b/.test(q)) {
+      var dv = dividas(db, hoje), ab = dv.lista.filter(function (x) { return x.saldo > 0; });
+      if (!ab.length) { return ok('Nenhuma dívida em aberto na planilha.', 'bom'); }
+      return ok('No total, faltam ' + grana(dv.total) + '. Por mês, as parcelas somam ' + grana(dv.porMes) + '.\n' + ab.map(function (x) { return x.nome + ': ' + grana(x.saldo, true) + '. ' + x.texto; }).join('\n'));
+    }
 
     // "dá para comprar algo de 300 reais?"
     v = /(comprar|gastar|cabe|posso|podemos|da pra|da para|consigo)/.test(q) && !/\b(contas?|boletos?|faturas?)\b/.test(q)
@@ -632,7 +774,7 @@ var LF = (function () {
     if (/sobr|resultado|dre|fechar o mes|fim do mes/.test(q)) {
       mes = acharMes(q, hoje);
       var d = dre(db, mes, hoje), f = d.aberto ? d.previsto : d.realizado;
-      return ok((d.aberto ? 'A previsão é fechar ' : 'Fechou ') + nomeMes(mes) + ' com ' + (f.resultado >= 0 ? 'resultado positivo de ' : 'resultado negativo de ') + grana(Math.abs(f.resultado)) + ': entraram ' + grana(f.receitas) + ' e saíram ' + grana(f.despesas) + '.' + (d.aberto ? ' Não estou contando gastos do dia a dia que ainda não aconteceram.' : ''), f.resultado >= 0 ? 'bom' : 'ruim');
+      return ok((d.aberto ? 'A previsão é fechar ' : 'Fechou ') + nomeMes(mes) + ' com ' + (f.saldoMes >= 0 ? 'superávit de ' : 'déficit de ') + grana(Math.abs(f.saldoMes)) + ': entraram ' + grana(f.receitas) + ' e saíram ' + grana(f.despesas + f.dividas) + (f.dividas ? ', já com as parcelas das dívidas' : '') + '.' + (d.aberto ? ' Não estou contando gastos do dia a dia que ainda não aconteceram.' : ''), f.saldoMes >= 0 ? 'bom' : 'ruim');
     }
 
     if (/saldo|na conta|temos hoje|dinheiro temos/.test(q)) {
@@ -651,6 +793,7 @@ var LF = (function () {
       caixa: { saldo: r(m.saldo), aReceber: r(m.aReceber), aPagar: r(m.aPagar), fimDoMes: r(m.noFim), contasCobertas: m.cobre, negativoEm: m.negativoEm || null },
       semana: { ate: s.ate, podeGastar: r(s.valor), porDia: r(s.porDia), falta: r(s.falta) },
       resultado: { realizado: r(d.realizado.resultado), previsto: r(d.previsto.resultado), receitas: r(d.previsto.receitas), despesas: r(d.previsto.despesas) },
+      dividas: (function (x) { return { total: r(x.total), porMes: r(x.porMes), jurosPorMes: r(x.jurosMes) }; })(dividas(db, hoje)),
       recados: recados(db, hoje),
       previsao: previsao(db, hoje, 3).meses.map(function (x) {
         return { mes: x.mes, receitas: r(x.receitas), contas: r(x.contas), diaADia: r(x.diaADia), resultado: r(x.resultado), guardado: r(x.guardado), saldoFim: r(x.saldoFim) };
@@ -672,7 +815,7 @@ var LF = (function () {
       });
     }
     return {
-      hoje: hoje, caixa: i.caixa, semana: i.semana, resultado_do_mes: i.resultado,
+      hoje: hoje, caixa: i.caixa, semana: i.semana, resultado_do_mes: i.resultado, dividas: i.dividas,
       gastos_mes_atual_ate_hoje: cats(mes, hoje), gastos_mes_anterior_completo: cats(ant, hoje),
       avisos: i.recados.map(function (x) { return x.texto; })
     };
@@ -682,7 +825,7 @@ var LF = (function () {
     preparar: preparar, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
     pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
-    diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
+    dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
     util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };
 })();

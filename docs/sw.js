@@ -1,6 +1,6 @@
 /* Guarda só os arquivos do app, nunca os dados. Busca a versão nova primeiro; sem internet, usa a guardada. */
-var CAIXA = 'lariel-v1';
-var ARQUIVOS = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'demo.js', 'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/icone-512.png'];
+var CAIXA = 'lariel-v2';
+var ARQUIVOS = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'demo.js', 'mascara.js', 'manifest.webmanifest', 'icones/icone.svg', 'icones/icone-192.png', 'icones/icone-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CAIXA).then(function (c) { return c.addAll(ARQUIVOS); }).then(function () { return self.skipWaiting(); }));
 });

@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
@@ -15,7 +15,7 @@
 </head>
 <body>
 <header class="topo">
-  <div class="marca"><span class="nome">Lariel</span><span class="sub">Finance</span></div>
+  <div class="marca" id="marca"><span class="sub">Finance</span></div>
   <div class="estado"><span id="estado" role="status"></span></div>
   <button class="icone" id="atualizar" aria-label="Atualizar dados">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
@@ -27,8 +27,10 @@
   <a href="#inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Início</a>
   <a href="#contas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Contas</a>
   <a href="#dre"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg>DRE</a>
-  <a href="#robo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V12a8 8 0 0 1 16 0v8l-4-2H8zM9 12h1.500M13.500 12H15"/></svg>Robô</a>
 </nav>
+<button id="guardiao" aria-label="Perguntar ao guardião" aria-expanded="false" aria-controls="chat"></button>
+<section id="chat" role="dialog" aria-label="Conversa com o guardião" hidden></section>
+<div id="trava" hidden></div>
 <dialog id="acesso" aria-labelledby="acesso-titulo">
   <h2 id="acesso-titulo">Conexão com a planilha</h2>
   <p id="acesso-situacao"></p>
@@ -44,6 +46,7 @@
 <noscript>Este app precisa de JavaScript.</noscript>
 <script src="core.js"></script>
 <script src="demo.js"></script>
+<script src="mascara.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

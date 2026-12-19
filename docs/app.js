@@ -2,11 +2,13 @@
 (function () {
   'use strict';
   var U = LF.util, grana = U.grana;
-  var GUARDA_ACESSO = 'lariel.acesso', GUARDA_DADOS = 'lariel.dados';
+  var GUARDA_ACESSO = 'lariel.acesso', GUARDA_DADOS = 'lariel.dados', GUARDA_TRAVA = 'lariel.trava';
   var INTERVALO = 5 * 60 * 1000;
+  var TRAVAR_APOS = 2 * 60 * 1000; // tempo fora do app até pedir a digital de novo
+  var LUZ = { ruim: '#ff6b61', atencao: '#f0b541' };
   var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
 
-  var est = { db: null, hoje: '', origem: 'demo', quando: 0, erro: '', carregando: false, filtro: 'pagar', mes: '', conversa: [], pensando: false };
+  var est = { db: null, hoje: '', origem: 'demo', quando: 0, erro: '', carregando: false, filtro: 'pagar', mes: '', conversa: [], pensando: false, aberto: false, autenticando: false, saiuEm: 0, avisoTrava: '', chat: false };
   var convite = null;
 
   // ---------- utilidades de tela ----------
@@ -45,14 +47,7 @@
     s.appendChild(svg('path', { d: para < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7' }));
     return s;
   }
-  function robo(tom) {
-    var luz = { ruim: '#ff6b61', atencao: '#f0b541' }[tom] || '#35c274', s = svg('svg', { viewBox: '0 0 58 64', 'class': 'robo', 'aria-hidden': 'true' });
-    [['M29 2C12 2 4 15 4 31v31l12-6h26l12 6V31C54 15 46 2 29 2z', '#0f6b3a'], ['M29 2C12 2 4 15 4 31v31l6-3V32c0-14 7-23 19-23s19 9 19 23v27l6 3V31C54 15 46 2 29 2z', '#35c274'],
-      ['M13 28h32v13l-7 9H20l-7-9z', '#b9c7be'], ['M13 28h32v3H13z', '#dfe8e2'], ['M17 34h9v5h-9zM32 34h9v5h-9z', '#050706'], ['M23 44h12v1.600H23z', '#6f8077']
-    ].forEach(function (p) { s.appendChild(svg('path', { d: p[0], fill: p[1] })); });
-    s.appendChild(svg('path', { d: 'M18.500 35.200h6v2.600h-6zM33.500 35.200h6v2.600h-6z', fill: luz, 'class': 'olho' }));
-    return s;
-  }
+  function rosto(tom) { return MASCARA.rosto(LUZ[tom] || '#4dff9d'); }
 
   // ---------- acesso ----------
   function lerAcesso(texto) {
@@ -82,11 +77,12 @@
     est.db = null; est.hoje = hojeLocal();
   }
   function atualizar() {
-    if (est.carregando) { return Promise.resolve(); }
+    if (est.carregando || trancado()) { return Promise.resolve(); }
     if (!acesso()) { usar(gerarDemo(hojeLocal()), 'demo'); desenhar(); return Promise.resolve(); }
     est.carregando = true; est.erro = ''; estado();
     return chamar({ acao: 'dados' }).then(function (r) {
       if (!r.ok) { throw new Error(r.erro); }
+      if (!acesso()) { return; }
       var agora = Date.now();
       usar(r.dados, 'planilha', agora);
       try { localStorage.setItem(GUARDA_DADOS, JSON.stringify({ quando: agora, dados: r.dados })); } catch (e) { /* sem espaço: segue sem cópia */ }
@@ -115,12 +111,12 @@
     var prox = LF.agruparFaturas(LF.emAberto(db, h, U.mais(h, 30)).filter(function (i) { return !i.entrada; })).slice(0, 4);
     return [
       convite && el('div', { classe: 'instalar' }, el('span', {}, 'Deixe o app na tela inicial do celular.'), el('button', { classe: 'botao', aoTocar: instalar }, 'Instalar')),
-      el('section', { classe: 'placa heroi' },
+      el('section', { classe: 'trono' }, MASCARA.manto(LUZ[rec[0].tom] || '#4dff9d'), el('div', { classe: 'placa heroi' },
         el('p', { classe: 'titulo' }, s.dias === 1 ? 'Dá para gastar hoje' : 'Dá para gastar até domingo'),
         el('p', { classe: 'valor ' + (s.valor > 0 ? 'mais' : 'menos') }, grana(s.valor, true)),
         el('p', { classe: 'nota' }, 'Inclui mercado, gasolina e lazer. As contas dos próximos 30 dias e a reserva de ' + grana(db.config.reserva, true) + ' já estão separadas.'),
-        el('p', { classe: 'conclusao' }, el('span', {}, el('b', {}, frase[0]), frase.slice(1)))),
-      el('section', { classe: 'fala' }, robo(rec[0].tom), el('div', { classe: 'placa' }, el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); })))),
+        el('p', { classe: 'conclusao' }, el('span', {}, el('b', {}, frase[0]), frase.slice(1))))),
+      el('section', { classe: 'avisos' }, el('h2', {}, 'O guardião avisa'), el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); }))),
       el('section', {}, el('h2', {}, 'Até ' + fim),
         linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Ainda sai', num(-m.aPagar)),
         el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(m.noFim))),
@@ -278,39 +274,125 @@
     return el('div', { classe: 'grafico', role: 'img', 'aria-label': v.map(function (x) { return U.nomeMes(x.mes) + (x.prev ? ' previsto' : '') + ': ' + grana(x.valor, true); }).join('; ') }, s);
   }
 
-  // ---------- robô ----------
-  function telaRobo() {
-    var falas = est.conversa.length ? est.conversa : [{ dele: true, texto: 'Oi! Eu leio a planilha de vocês e respondo sobre contas, gastos e o que dá para gastar. Toque numa pergunta ou escreva a sua.', tom: 'bom' }];
-    var campo = el('input', { type: 'text', maxlength: '300', 'aria-label': 'Sua pergunta', placeholder: 'Pergunte sobre o dinheiro de vocês', enterkeyhint: 'send', autocomplete: 'off' });
-    function envia() { var t = campo.value.trim(); if (t) { perguntar(t); } }
+  // ---------- guardião (chat flutuante) ----------
+  function desenharChat() {
+    var c = $('chat'), bt = $('guardiao'), antes = c.querySelector('input'), rascunho = antes ? antes.value : '', visivel = !!est.db && !trancado();
+    bt.hidden = !visivel;
+    if (!visivel) { est.chat = false; }
+    bt.setAttribute('aria-expanded', String(est.chat));
+    c.hidden = !est.chat;
+    if (!est.chat) { c.replaceChildren(); return; }
+    var falas = est.conversa.length ? est.conversa : [{ dele: true, texto: 'Eu guardo as contas desta casa. Pergunte sobre gastos, vencimentos ou se uma compra cabe no mês.', tom: 'bom' }];
+    var campo = el('input', { type: 'text', maxlength: '300', 'aria-label': 'Sua pergunta', placeholder: 'Escreva sua pergunta', enterkeyhint: 'send', autocomplete: 'off' });
+    function envia() { var t = campo.value.trim(); if (t) { campo.value = ''; perguntar(t); } }
+    campo.value = rascunho;
     campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { envia(); } });
-    return [el('h1', {}, 'Robô'), el('div', { classe: 'conversa', 'aria-live': 'polite' }, falas.map(function (f) {
+    var rolo = el('div', { classe: 'conversa', 'aria-live': 'polite' }, falas.map(function (f) {
       if (!f.dele) { return el('div', { classe: 'minha' }, f.texto); }
-      return el('div', { classe: 'fala' }, robo(f.tom), el('div', { classe: 'placa balao' }, f.texto, f.ia && el('span', { classe: 'fonte' }, 'Texto da IA. Confira antes de decidir.')));
-    }), est.pensando && el('div', { classe: 'fala' }, robo(), el('div', { classe: 'placa' }, 'Pensando…'))),
-    el('div', { classe: 'perguntar' }, el('div', { classe: 'sugestoes' }, SUGESTOES.map(function (q) { return el('button', { aoTocar: function () { perguntar(q); } }, q); })),
-      el('div', { classe: 'campo' }, campo, el('button', { classe: 'botao', aoTocar: envia }, 'Enviar')))];
+      return el('div', { classe: 'fala' }, rosto(f.tom), el('div', { classe: 'balao' }, f.texto, f.ia && el('span', { classe: 'fonte' }, 'Texto da IA. Confira antes de decidir.')));
+    }), est.pensando && el('div', { classe: 'fala' }, rosto(), el('div', { classe: 'balao' }, 'Consultando…')));
+    var x = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); x.appendChild(svg('path', { d: 'M6 6l12 12M18 6L6 18' }));
+    c.replaceChildren(
+      el('div', { classe: 'chat-topo' }, el('h2', {}, 'Guardião'),
+        est.conversa.length ? el('button', { classe: 'nova', aoTocar: function () { if (!est.pensando) { est.conversa = []; desenharChat(); } } }, 'Nova conversa') : null,
+        el('button', { classe: 'icone', 'aria-label': 'Fechar conversa', aoTocar: fecharChat }, x)),
+      rolo,
+      el('div', { classe: 'sugestoes' }, SUGESTOES.map(function (q) { return el('button', { aoTocar: function () { perguntar(q); } }, q); })),
+      el('div', { classe: 'campo' }, campo, el('button', { classe: 'botao', aoTocar: envia }, 'Enviar')));
+    rolo.scrollTop = rolo.scrollHeight;
   }
+  function abrirChat() { est.chat = true; history.pushState({ chat: true }, ''); desenharChat(); $('chat').querySelector('.chat-topo .icone').focus(); }
+  // o botão "voltar" do Android também fecha a conversa
+  function fecharChat() { if (history.state && history.state.chat) { history.back(); } else { est.chat = false; desenharChat(); } $('guardiao').focus(); }
   function perguntar(q) {
     if (est.pensando) { return; }
     est.conversa.push({ texto: q });
     var r = LF.responder(est.db, est.hoje, q);
-    if (r) { est.conversa.push({ dele: true, texto: r.texto, tom: r.tom }); desenhar(true); return; }
+    if (r) { est.conversa.push({ dele: true, texto: r.texto, tom: r.tom }); desenharChat(); return; }
     var nao = 'Essa eu ainda não sei responder. Pergunte sobre saldo, contas, gastos por categoria ou quanto dá para gastar.';
-    if (!acesso()) { est.conversa.push({ dele: true, texto: nao, tom: 'atencao' }); desenhar(true); return; }
-    est.pensando = true; desenhar(true);
+    if (!acesso()) { est.conversa.push({ dele: true, texto: nao, tom: 'atencao' }); desenharChat(); return; }
+    est.pensando = true; desenharChat();
     chamar({ acao: 'perguntar', pergunta: q }).then(function (x) {
       if (x.ok) { return { dele: true, texto: x.texto, ia: true }; }
       return { dele: true, tom: 'atencao', texto: x.erro === 'ia_limite' ? 'A IA chegou ao limite gratuito de hoje. As perguntas prontas continuam funcionando.' : x.erro === 'ia_desligada' ? nao : 'A IA não respondeu agora. Tente de novo em um minuto.' };
     }).catch(function () { return { dele: true, tom: 'atencao', texto: 'Não consegui falar com a planilha. Confira a internet e tente de novo.' }; })
-      .then(function (f) { est.pensando = false; est.conversa.push(f); desenhar(true); });
+      .then(function (f) { est.pensando = false; est.conversa.push(f); desenharChat(); });
+  }
+
+  // ---------- trava do celular (digital, rosto ou PIN) ----------
+  /*
+   * Quem confere a digital é o Android; o app só recebe "confirmado" ou não.
+   * Vale para quando o celular está ligado à planilha. A demonstração não tem o que esconder.
+   */
+  function trava() { try { return JSON.parse(localStorage.getItem(GUARDA_TRAVA)); } catch (e) { return null; } }
+  function trancado() { return !!acesso() && !est.aberto; }
+  function sorte(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  function paraTexto(b) { return btoa(String.fromCharCode.apply(null, new Uint8Array(b))); }
+  function paraBytes(t) { return Uint8Array.from(atob(t), function (c) { return c.charCodeAt(0); }); }
+  function celularTemTrava() {
+    return window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable
+      ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(function () { return false; }) : Promise.resolve(false);
+  }
+  function entrar() { est.aberto = true; est.avisoTrava = ''; abrirGuardado(); desenhar(); atualizar(); }
+  function pedir(acao, falha) {
+    if (est.autenticando) { return; }
+    est.autenticando = true; est.avisoTrava = '';
+    acao().then(entrar).catch(function () { est.avisoTrava = falha; }).then(function () { est.autenticando = false; if (trancado()) { telaTrava(); } });
+  }
+  function criarTrava() {
+    pedir(function () {
+      return navigator.credentials.create({ publicKey: {
+        challenge: sorte(32), rp: { name: 'Lariel Finance' }, user: { id: sorte(16), name: 'Lariel Finance', displayName: 'Lariel Finance' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], attestation: 'none', timeout: 60000,
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }
+      } }).then(function (c) { localStorage.setItem(GUARDA_TRAVA, JSON.stringify({ id: paraTexto(c.rawId) })); });
+    }, 'A trava não foi ativada. Tente de novo.');
+  }
+  function abrirTrava() {
+    var t = trava();
+    pedir(function () {
+      return navigator.credentials.get({ publicKey: { challenge: sorte(32), userVerification: 'required', timeout: 60000,
+        allowCredentials: [{ type: 'public-key', id: paraBytes(t.id), transports: ['internal'] }] } }).then(function (c) {
+        // bit 4 do registro: o celular confirmou digital, rosto ou PIN
+        var marcas = new Uint8Array(c.response.authenticatorData)[32];
+        if (paraTexto(c.rawId) !== t.id || !(marcas & 4)) { throw new Error('nao_confirmado'); }
+      });
+    }, 'Não deu para confirmar. Tente de novo.');
+  }
+  function telaTrava() {
+    var tem = !!trava(), e = $('trava');
+    function monta(titulo, texto, botao, acao) {
+      e.replaceChildren(el('div', { classe: 'trava-arte' }, MASCARA.manto(est.avisoTrava ? LUZ.ruim : '#4dff9d')), el('div', { classe: 'trava-marca' }, MASCARA.marca(), el('span', {}, 'Finance')),
+        el('h1', {}, titulo), el('p', { classe: 'nota' }, texto), el('p', { classe: 'erro', role: 'alert' }, est.avisoTrava),
+        el('button', { classe: 'botao', aoTocar: acao }, botao), el('button', { classe: 'ver', aoTocar: esquecer }, 'Desconectar este celular'));
+      e.hidden = false;
+    }
+    if (tem) { monta('Só a família entra', 'Confirme com a digital ou o PIN do celular.', 'Desbloquear', abrirTrava); return; }
+    e.hidden = false;
+    celularTemTrava().then(function (pode) {
+      if (!trancado() || trava()) { return; }
+      if (pode) { monta('Proteja este cofre', 'A partir de agora, o app só abre com a digital ou o PIN deste celular.', 'Ativar a trava', criarTrava); }
+      else { monta('Celular sem bloqueio de tela', 'Ative digital, PIN ou padrão nas configurações do Android e abra o app de novo.', 'Entrar sem trava desta vez', entrar); }
+    });
+  }
+  function esquecer() {
+    if (!window.confirm('Desconectar este celular? Para voltar, você vai precisar do link de acesso.')) { return; }
+    desconectar();
+  }
+  function desconectar() {
+    [GUARDA_ACESSO, GUARDA_DADOS, GUARDA_TRAVA].forEach(function (k) { localStorage.removeItem(k); });
+    est.conversa = []; est.erro = ''; est.avisoTrava = ''; est.aberto = false; est.chat = false; atualizar();
   }
 
   // ---------- montagem ----------
-  var TELAS = { inicio: telaInicio, contas: telaContas, dre: telaDre, robo: telaRobo };
+  var TELAS = { inicio: telaInicio, contas: telaContas, dre: telaDre };
   function aba() { var h = location.hash.slice(1); return TELAS[h] ? h : 'inicio'; }
-  function desenhar(fim) {
-    var a = aba(), t = $('tela'), escrito = t.querySelector('.perguntar input'), rascunho = escrito && fim !== true ? escrito.value : '';
+  function desenhar() {
+    var a = aba(), t = $('tela');
+    document.body.classList.toggle('trancado', trancado());
+    desenharChat();
+    if (trancado()) { t.replaceChildren(); $('estado').replaceChildren(); telaTrava(); return; }
+    $('trava').hidden = true; $('trava').replaceChildren();
     estado();
     document.querySelectorAll('.abas a').forEach(function (x) { if (x.getAttribute('href') === '#' + a) { x.setAttribute('aria-current', 'page'); } else { x.removeAttribute('aria-current'); } });
     if (!est.db) {
@@ -320,14 +402,12 @@
     }
     est.hoje = hojeLocal();
     var f = document.createDocumentFragment(); junta(f, TELAS[a]()); t.replaceChildren(f);
-    if (rascunho) { t.querySelector('.perguntar input').value = rascunho; }
-    if (fim === true) { window.scrollTo(0, document.body.scrollHeight); }
   }
   function abrirAjustes() {
     $('acesso-situacao').textContent = !acesso() ? 'Mostrando dados fictícios. Cole o link de acesso para ver a planilha de vocês.' : 'Este celular está ligado à planilha.';
     $('acesso-sair').hidden = !acesso(); $('acesso-codigo').value = ''; $('acesso-erro').textContent = ''; $('acesso').showModal();
   }
-  function conectar(a) { localStorage.setItem(GUARDA_ACESSO, JSON.stringify(a)); localStorage.removeItem(GUARDA_DADOS); est.db = null; est.conversa = []; est.erro = ''; return atualizar(); }
+  function conectar(a) { localStorage.setItem(GUARDA_ACESSO, JSON.stringify(a)); localStorage.removeItem(GUARDA_DADOS); est.db = null; est.conversa = []; est.erro = ''; if (trancado()) { desenhar(); return Promise.resolve(); } return atualizar(); }
   function instalar() { if (convite) { convite.prompt(); convite = null; desenhar(); } }
 
   $('atualizar').addEventListener('click', atualizar);
@@ -339,14 +419,29 @@
     $('acesso').close(); conectar(a); desenhar();
   });
   $('acesso-sair').addEventListener('click', function () {
-    localStorage.removeItem(GUARDA_ACESSO); localStorage.removeItem(GUARDA_DADOS); est.conversa = []; est.erro = ''; $('acesso').close(); atualizar();
+    $('acesso').close(); desconectar();
   });
   window.addEventListener('hashchange', function () { if (!entrarPorLink()) { desenhar(); window.scrollTo(0, 0); } });
-  window.addEventListener('resize', function () { if (aba() !== 'robo') { desenhar(); } });
+  // só a largura importa: abrir o teclado muda a altura e não pode redesenhar a conversa
+  var largura = window.innerWidth;
+  window.addEventListener('resize', function () { if (!trancado() && largura !== window.innerWidth) { largura = window.innerWidth; desenhar(); } });
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); convite = e; desenhar(); });
   window.addEventListener('appinstalled', function () { convite = null; desenhar(); });
   function seVelho() { if (document.visibilityState === 'visible' && (hojeLocal() !== est.hoje || Date.now() - est.quando > INTERVALO)) { atualizar(); } }
-  document.addEventListener('visibilitychange', seVelho);
+  // saiu do app: cobre a tela na hora; voltou depois de 2 minutos: pede a digital de novo
+  document.addEventListener('visibilitychange', function () {
+    if (est.autenticando || !acesso()) { seVelho(); return; }
+    if (document.visibilityState === 'hidden') { if (est.aberto) { est.saiuEm = Date.now(); document.body.classList.add('coberto'); } return; }
+    if (est.aberto && est.saiuEm && Date.now() - est.saiuEm > TRAVAR_APOS) { est.aberto = false; est.db = null; if ($('acesso').open) { $('acesso').close(); } desenhar(); }
+    est.saiuEm = 0; document.body.classList.remove('coberto');
+    if (trancado()) { if (trava()) { abrirTrava(); } return; }
+    seVelho();
+  });
+  $('guardiao').appendChild(rosto('bom'));
+  $('marca').prepend(MASCARA.marca());
+  $('guardiao').addEventListener('click', function () { if (est.chat) { fecharChat(); } else { abrirChat(); } });
+  window.addEventListener('popstate', function () { if (est.chat) { est.chat = false; desenharChat(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && est.chat) { fecharChat(); } });
   setInterval(seVelho, 60000);
 
   /* Link de convite: guarda o código neste celular e tira ele do endereço. */
@@ -357,6 +452,10 @@
     if (a) { conectar(a); desenhar(); }
     return !!a;
   }
-  if (!entrarPorLink()) { abrirGuardado(); desenhar(); if (acesso()) { atualizar(); } }
+  if (!entrarPorLink()) {
+    if (!trancado()) { abrirGuardado(); }
+    desenhar();
+    if (trancado() && trava()) { abrirTrava(); }
+  }
   if ('serviceWorker' in navigator && location.hostname !== 'localhost') { navigator.serviceWorker.register('sw.js'); }
 })();

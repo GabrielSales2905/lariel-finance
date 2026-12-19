@@ -1,0 +1,536 @@
+/*
+ * Motor de cálculo do Lariel Finance.
+ * O mesmo arquivo roda no celular e no Apps Script (para os dois darem o mesmo número).
+ * Não lê tela nem internet: recebe os dados da planilha e devolve contas prontas.
+ * Todo valor é guardado em centavos inteiros; toda data é texto "AAAA-MM-DD".
+ */
+var LF = (function () {
+  'use strict';
+
+  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto',
+    'setembro', 'outubro', 'novembro', 'dezembro'];
+  var DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+  var JANELA = { mensal: 14, semanal: 3, quinzenal: 6, unica: 30, anual: 45 };
+  var DIAS_ATRASO = 30; // até quantos dias para trás uma conta prevista e não paga ainda é cobrada
+  var HORIZONTE = 30;   // dias olhados à frente para dizer quanto dá para gastar
+
+  // ---------- datas ----------
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function iso(a, m, d) { return a + '-' + p2(m) + '-' + p2(d); }
+  function utc(s) { return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)); }
+  function deUtc(t) { var d = new Date(t); return iso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); }
+  function mais(s, n) { return deUtc(utc(s) + n * 86400000); }
+  function dif(a, b) { return Math.round((utc(b) - utc(a)) / 86400000); }
+  function semanaDe(s) { return new Date(utc(s)).getUTCDay(); }
+  function mesDe(s) { return s.slice(0, 7); }
+  function mesMais(m, n) {
+    var t = (+m.slice(0, 4)) * 12 + (+m.slice(5, 7)) - 1 + n;
+    return Math.floor(t / 12) + '-' + p2(t % 12 + 1);
+  }
+  function ultimoDia(m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate(); }
+  function fimDoMes(m) { return m + '-' + p2(ultimoDia(m)); }
+  function nomeMes(m) { return MESES[+m.slice(5, 7) - 1]; }
+  function br(s) { return s.slice(8, 10) + '/' + s.slice(5, 7); }
+
+  // ---------- texto e dinheiro ----------
+  function limpo(t) {
+    return String(t == null ? '' : t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function cent(v) { return Math.round((Number(v) || 0) * 100); }
+  function grana(c, semCentavos) {
+    var neg = c < 0, a = Math.abs(Math.round(c)), r, txt;
+    if (semCentavos) { a = Math.round(a / 100) * 100; }
+    r = String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    txt = 'R$\u00a0' + r + (semCentavos ? '' : ',' + p2(a % 100));
+    return (neg && a > 0 ? '\u2212' : '') + txt;
+  }
+
+  // ---------- preparação ----------
+  function preparar(bruto) {
+    var plano = (bruto.plano || []).map(function (p) {
+      return { categoria: p.categoria, grupo: p.grupo, tipo: limpo(p.tipo), orcamento: cent(p.orcamento) };
+    });
+    var porCategoria = {};
+    plano.forEach(function (p) { porCategoria[limpo(p.categoria)] = p; });
+    var avisos = [];
+    function tipo(cat, onde) {
+      var p = porCategoria[limpo(cat)];
+      if (!p) { avisos.push('Categoria fora do plano de contas: ' + (cat || '(vazia)') + ' em ' + onde); return 'despesa'; }
+      return p.tipo;
+    }
+    var lanc = (bruto.lancamentos || []).map(function (l) {
+      return {
+        id: String(l.id || ''), data: l.data, descricao: l.descricao || '', categoria: l.categoria || '',
+        tipo: tipo(l.categoria, l.descricao), valor: cent(l.valor), pessoa: l.pessoa || 'Casa', conta: l.conta || '',
+        vencimento: l.vencimento || l.data, pago: l.pago || '', parcela: l.parcela || '', previsao: String(l.previsao || '')
+      };
+    }).filter(function (l) { return l.data; });
+    var prev = (bruto.previsoes || []).map(function (p) {
+      return {
+        id: String(p.id || ''), descricao: p.descricao || '', categoria: p.categoria || '', tipo: tipo(p.categoria, p.descricao),
+        pessoa: p.pessoa || 'Casa', valor: cent(p.valor), frequencia: limpo(p.frequencia), dia: limpo(p.dia),
+        inicio: p.inicio || '', fim: p.fim || ''
+      };
+    });
+    var contas = (bruto.contas || []).map(function (c) {
+      return { conta: c.conta, tipo: limpo(c.tipo), pessoa: c.pessoa || '', saldo: cent(c.saldo), saldoEm: c.saldoEm || '' };
+    });
+    return {
+      config: { familia: (bruto.config || {}).familia || 'Lariel', reserva: cent((bruto.config || {}).reserva) },
+      plano: plano, porCategoria: porCategoria, lancamentos: lanc, previsoes: prev, contas: contas, avisos: avisos
+    };
+  }
+
+  // ---------- previsões ----------
+  function diaUtil(m, n) {
+    var d = m + '-01', c = 0;
+    for (;;) {
+      var s = semanaDe(d);
+      if (s !== 0 && s !== 6) { c++; if (c === n) { return d; } }
+      d = mais(d, 1);
+    }
+  }
+  function datasDaPrevisao(p, de, ate) {
+    var r = [], d, m;
+    function entra(x) {
+      if (x >= de && x <= ate && (!p.inicio || x >= p.inicio) && (!p.fim || x <= p.fim)) { r.push(x); }
+    }
+    if (p.frequencia === 'mensal') {
+      var util = /util/.test(p.dia), n = parseInt(p.dia, 10) || 1;
+      for (m = mesDe(de); m <= mesDe(ate); m = mesMais(m, 1)) {
+        entra(util ? diaUtil(m, Math.min(n, 20)) : m + '-' + p2(Math.min(Math.max(n, 1), ultimoDia(m))));
+      }
+    } else if (p.frequencia === 'semanal') {
+      var alvo = DIAS.indexOf(p.dia.slice(0, 3));
+      if (alvo < 0) { alvo = p.inicio ? semanaDe(p.inicio) : 5; }
+      for (d = de; d <= ate; d = mais(d, 1)) { if (semanaDe(d) === alvo) { entra(d); } }
+    } else if (p.frequencia === 'quinzenal' && p.inicio) {
+      var salto = Math.max(0, Math.ceil(dif(p.inicio, de) / 14));
+      for (d = mais(p.inicio, salto * 14); d <= ate; d = mais(d, 14)) { entra(d); }
+    } else if (p.frequencia === 'anual' && p.inicio) {
+      for (var a = +de.slice(0, 4); a <= +ate.slice(0, 4); a++) { entra(a + p.inicio.slice(4)); }
+    } else if (p.inicio) {
+      entra(p.inicio);
+    }
+    return r;
+  }
+
+  /* Casa cada data prevista com o lançamento que a realizou, para não contar duas vezes. */
+  function casar(db, de, ate) {
+    var folga = 50, usados = {}, oc = [];
+    db.previsoes.forEach(function (p) {
+      datasDaPrevisao(p, mais(de, -folga), mais(ate, folga)).forEach(function (d) {
+        oc.push({ previsao: p, data: d, lancamento: null });
+      });
+    });
+    oc.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    function passo(serve) {
+      oc.forEach(function (o) {
+        if (o.lancamento) { return; }
+        var jan = JANELA[o.previsao.frequencia] || 30, melhor = null, dist = jan + 1;
+        db.lancamentos.forEach(function (l, i) {
+          if (usados[i] || !serve(o.previsao, l)) { return; }
+          var x = Math.abs(dif(o.data, l.vencimento));
+          if (x < dist) { dist = x; melhor = i; }
+        });
+        if (melhor !== null) { usados[melhor] = true; o.lancamento = db.lancamentos[melhor]; }
+      });
+    }
+    passo(function (p, l) { return l.previsao && l.previsao === p.id; });
+    passo(function (p, l) {
+      if (l.previsao || limpo(l.categoria) !== limpo(p.categoria) || limpo(l.pessoa) !== limpo(p.pessoa)) { return false; }
+      return p.tipo === 'receita' || limpo(l.descricao) === limpo(p.descricao);
+    });
+    return oc.filter(function (o) { return o.data >= de && o.data <= ate; });
+  }
+
+  // ---------- caixa ----------
+  function saldoHoje(db, hoje) {
+    var total = 0, ref = '', porConta = {};
+    db.contas.forEach(function (c) {
+      if (c.tipo === 'cartao') { return; }
+      total += c.saldo;
+      porConta[limpo(c.conta)] = c;
+      if (c.saldoEm > ref) { ref = c.saldoEm; }
+    });
+    db.lancamentos.forEach(function (l) {
+      if (!l.pago || l.pago > hoje || l.tipo === 'neutro') { return; }
+      var c = porConta[limpo(l.conta)], desde = (c && c.saldoEm) || ref;
+      if (l.pago >= desde) { total += l.tipo === 'receita' ? l.valor : -l.valor; }
+    });
+    return { total: total, desde: ref };
+  }
+
+  /* Tudo que ainda vai entrar ou sair: lançamentos sem pagamento e previsões ainda sem lançamento. */
+  function emAberto(db, hoje, ate) {
+    var cartoes = {}, itens = [];
+    db.contas.forEach(function (c) { if (c.tipo === 'cartao') { cartoes[limpo(c.conta)] = true; } });
+    function junta(o) {
+      o.atrasado = o.data < hoje;
+      if (o.data <= ate) { itens.push(o); }
+    }
+    db.lancamentos.forEach(function (l) {
+      if (l.tipo === 'neutro' || (l.pago && l.pago <= hoje)) { return; }
+      junta({
+        data: l.vencimento, descricao: l.descricao, categoria: l.categoria, pessoa: l.pessoa, valor: l.valor,
+        entrada: l.tipo === 'receita', conta: l.conta, cartao: !!cartoes[limpo(l.conta)], parcela: l.parcela, previsto: false
+      });
+    });
+    casar(db, mais(hoje, -DIAS_ATRASO), ate).forEach(function (o) {
+      var p = o.previsao;
+      if (o.lancamento || p.tipo === 'neutro') { return; }
+      junta({
+        data: o.data, descricao: p.descricao, categoria: p.categoria, pessoa: p.pessoa, valor: p.valor,
+        entrada: p.tipo === 'receita', conta: '', cartao: false, parcela: '', previsto: true
+      });
+    });
+    itens.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor; });
+    return itens;
+  }
+
+  /* Agrupa as compras do cartão na fatura em que vencem. */
+  function agruparFaturas(itens) {
+    var r = [], faturas = {};
+    itens.forEach(function (i) {
+      if (!i.cartao) { r.push(i); return; }
+      var k = i.conta + '|' + i.data;
+      if (!faturas[k]) {
+        faturas[k] = {
+          data: i.data, descricao: 'Fatura ' + i.conta, categoria: 'Cartão', pessoa: i.pessoa, valor: 0, entrada: false,
+          conta: i.conta, cartao: true, previsto: false, atrasado: i.atrasado, pago: i.pago, itens: []
+        };
+        r.push(faturas[k]);
+      }
+      faturas[k].valor += i.valor;
+      faturas[k].itens.push(i);
+    });
+    return r;
+  }
+
+  function soma(lista, filtro) {
+    return lista.reduce(function (t, i) { return t + (!filtro || filtro(i) ? i.valor : 0); }, 0);
+  }
+
+  /*
+   * Saldo dia a dia. Regras de prudência:
+   * conta atrasada sai hoje; recebimento atrasado não entra na conta até cair de verdade.
+   */
+  function projetar(db, hoje, ate) {
+    var s = saldoHoje(db, hoje).total, itens = emAberto(db, hoje, ate), porDia = {}, dias = [], menor = null, negativo = '';
+    itens.forEach(function (i) {
+      if (i.entrada && i.atrasado) { return; }
+      var d = i.data < hoje ? hoje : i.data;
+      porDia[d] = (porDia[d] || 0) + (i.entrada ? i.valor : -i.valor);
+    });
+    for (var d = hoje; d <= ate; d = mais(d, 1)) {
+      s += porDia[d] || 0;
+      dias.push({ data: d, saldo: s, movimento: porDia[d] || 0 });
+      if (!menor || s < menor.saldo) { menor = { data: d, saldo: s }; }
+      if (s < 0 && !negativo) { negativo = d; }
+    }
+    return { dias: dias, menor: menor, negativoEm: negativo, itens: itens };
+  }
+
+  function mesAtual(db, hoje) {
+    var fim = fimDoMes(mesDe(hoje)), pr = projetar(db, hoje, fim), saldo = saldoHoje(db, hoje);
+    var receber = soma(pr.itens, function (i) { return i.entrada && !i.atrasado; });
+    var pagar = soma(pr.itens, function (i) { return !i.entrada; });
+    return {
+      mes: mesDe(hoje), fim: fim, saldo: saldo.total, saldoDesde: saldo.desde, aReceber: receber, aPagar: pagar,
+      atrasadas: soma(pr.itens, function (i) { return !i.entrada && i.atrasado; }),
+      receitasAtrasadas: soma(pr.itens, function (i) { return i.entrada && i.atrasado; }),
+      noFim: saldo.total + receber - pagar, negativoEm: pr.negativoEm, menor: pr.menor,
+      cobre: !pr.negativoEm && saldo.total + receber - pagar >= 0
+    };
+  }
+
+  /*
+   * Quanto dá para gastar até domingo.
+   * Olha 30 dias (pega sempre um ciclo inteiro de salário e contas), tira a reserva e divide por dia.
+   * Nunca passa do que sobra no dia mais apertado do período.
+   */
+  function semana(db, hoje) {
+    var ate = mais(hoje, HORIZONTE - 1), pr = projetar(db, hoje, ate), w = semanaDe(hoje);
+    var domingo = mais(hoje, w === 0 ? 0 : 7 - w), n = dif(hoje, domingo) + 1;
+    var livre = pr.dias[pr.dias.length - 1].saldo - db.config.reserva, porDia = livre / HORIZONTE;
+    var teto = pr.menor.saldo - db.config.reserva;
+    var valor = Math.max(0, Math.floor(Math.min(porDia * n, teto) / 100) * 100);
+    return {
+      ate: domingo, dias: n, valor: valor, porDia: Math.max(0, Math.floor(Math.min(porDia, teto) / 100) * 100),
+      livre30: livre, aperto: pr.menor, limitadoPeloAperto: teto < porDia * n, projecao: pr
+    };
+  }
+
+  // ---------- DRE ----------
+  function dre(db, mes, hoje) {
+    var grupos = [], indice = {}, linhas = {};
+    db.plano.forEach(function (p) {
+      if (p.tipo === 'neutro') { return; }
+      if (!indice[p.grupo]) {
+        indice[p.grupo] = { nome: p.grupo, tipo: p.tipo, realizado: 0, previsto: 0, categorias: [] };
+        grupos.push(indice[p.grupo]);
+      }
+      var l = { nome: p.categoria, realizado: 0, previsto: 0, orcamento: p.orcamento };
+      indice[p.grupo].categorias.push(l);
+      linhas[limpo(p.categoria)] = { linha: l, grupo: indice[p.grupo] };
+    });
+    function poe(cat, tipo, valor, feito) {
+      var x = linhas[limpo(cat)];
+      if (!x) {
+        if (!indice['Sem categoria']) {
+          indice['Sem categoria'] = { nome: 'Sem categoria', tipo: 'despesa', realizado: 0, previsto: 0, categorias: [] };
+          grupos.push(indice['Sem categoria']);
+        }
+        var l = { nome: cat || 'Sem categoria', realizado: 0, previsto: 0, orcamento: 0 };
+        indice['Sem categoria'].categorias.push(l);
+        x = linhas[limpo(cat)] = { linha: l, grupo: indice['Sem categoria'] };
+      }
+      x.linha.previsto += valor; x.grupo.previsto += valor;
+      if (feito) { x.linha.realizado += valor; x.grupo.realizado += valor; }
+    }
+    db.lancamentos.forEach(function (l) {
+      if (l.tipo !== 'neutro' && mesDe(l.data) === mes) { poe(l.categoria, l.tipo, l.valor, l.data <= hoje); }
+    });
+    if (mes >= mesDe(hoje)) {
+      casar(db, mes + '-01', fimDoMes(mes)).forEach(function (o) {
+        var p = o.previsao;
+        if (o.lancamento || p.tipo === 'neutro' || (p.tipo === 'receita' && o.data < hoje)) { return; }
+        poe(p.categoria, p.tipo, p.valor, false);
+      });
+    }
+    function total(tipo, campo) {
+      return grupos.reduce(function (t, g) { return t + (g.tipo === tipo ? g[campo] : 0); }, 0);
+    }
+    function fecha(campo) {
+      var r = total('receita', campo), d = total('despesa', campo), i = total('investimento', campo);
+      return { receitas: r, despesas: d, resultado: r - d, guardado: i, sobra: r - d - i };
+    }
+    return { mes: mes, aberto: mes >= mesDe(hoje), grupos: grupos, realizado: fecha('realizado'), previsto: fecha('previsto') };
+  }
+
+  function despesasDoMes(db, mes, hoje) {
+    return db.lancamentos.filter(function (l) { return l.tipo === 'despesa' && mesDe(l.data) === mes && l.data <= hoje; });
+  }
+  function porPessoa(db, mes, hoje) {
+    var t = {};
+    despesasDoMes(db, mes, hoje).forEach(function (l) { t[l.pessoa] = (t[l.pessoa] || 0) + l.valor; });
+    return Object.keys(t).map(function (k) { return { nome: k, valor: t[k] }; }).sort(function (a, b) { return b.valor - a.valor; });
+  }
+  function porCategoria(db, mes, hoje) {
+    var t = {};
+    despesasDoMes(db, mes, hoje).forEach(function (l) { t[l.categoria] = (t[l.categoria] || 0) + l.valor; });
+    db.plano.forEach(function (p) { if (p.tipo === 'despesa' && p.orcamento > 0 && !t[p.categoria]) { t[p.categoria] = 0; } });
+    return Object.keys(t).map(function (k) {
+      return { nome: k, valor: t[k], orcamento: (db.porCategoria[limpo(k)] || {}).orcamento || 0 };
+    }).sort(function (a, b) { return b.valor - a.valor; });
+  }
+  function meses(db, hoje) {
+    var m = {}, atual = mesDe(hoje);
+    db.lancamentos.forEach(function (l) { if (mesDe(l.data) <= atual) { m[mesDe(l.data)] = 1; } });
+    m[atual] = 1;
+    return Object.keys(m).sort();
+  }
+  function pagasNoMes(db, mes, hoje) {
+    var cart = {};
+    db.contas.forEach(function (c) { if (c.tipo === 'cartao') { cart[limpo(c.conta)] = true; } });
+    return agruparFaturas(db.lancamentos.filter(function (l) {
+      return l.tipo !== 'neutro' && l.tipo !== 'receita' && l.pago && l.pago <= hoje && mesDe(l.pago) === mes;
+    }).map(function (l) {
+      return {
+        data: l.pago, descricao: l.descricao, categoria: l.categoria, pessoa: l.pessoa, valor: l.valor, entrada: false,
+        conta: l.conta, cartao: !!cart[limpo(l.conta)], parcela: l.parcela, pago: true
+      };
+    })).sort(function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : 0; });
+  }
+
+  // ---------- avisos automáticos ----------
+  function recados(db, hoje) {
+    var r = [], m = mesAtual(db, hoje), s = semana(db, hoje), mes = mesDe(hoje), ant = mesMais(mes, -1);
+    if (m.negativoEm) {
+      r.push({ tom: 'ruim', texto: 'O saldo fica negativo em ' + br(m.negativoEm) + '. Vale adiar algum gasto ou antecipar um recebimento.' });
+    } else if (s.aperto.saldo < 0) {
+      r.push({ tom: 'ruim', texto: 'As contas deste mês cabem, mas o saldo fica negativo em ' + br(s.projecao.negativoEm) + '.' });
+    } else if (s.aperto.saldo < db.config.reserva) {
+      r.push({ tom: 'atencao', texto: 'O dia mais apertado é ' + br(s.aperto.data) + ', com ' + grana(s.aperto.saldo, true) + ' na conta, abaixo da reserva de vocês.' });
+    }
+    if (m.atrasadas > 0) {
+      r.push({ tom: 'ruim', texto: 'Tem ' + grana(m.atrasadas) + ' em contas vencidas sem pagamento registrado.' });
+    }
+    if (m.receitasAtrasadas > 0) {
+      r.push({ tom: 'atencao', texto: grana(m.receitasAtrasadas) + ' que eram esperados ainda não caíram. Não estou contando com eles.' });
+    }
+    porCategoria(db, mes, hoje).filter(function (c) { return c.orcamento > 0 && c.valor >= c.orcamento * 0.85; })
+      .sort(function (a, b) { return b.valor / b.orcamento - a.valor / a.orcamento; }).slice(0, 2).forEach(function (c) {
+        r.push(c.valor > c.orcamento
+          ? { tom: 'ruim', texto: c.nome + ' passou do limite em ' + grana(c.valor - c.orcamento) + '.' }
+          : { tom: 'atencao', texto: c.nome + ' já usou ' + Math.round(c.valor / c.orcamento * 100) + '% do limite do mês.' });
+      });
+    // compara o mesmo pedaço dos dois meses, para não comparar meio mês com mês inteiro
+    var corte = ant + '-' + p2(Math.min(+hoje.slice(8, 10), ultimoDia(ant)));
+    var agora = soma(despesasDoMes(db, mes, hoje)), antes = soma(despesasDoMes(db, ant, corte));
+    if (antes > 0 && Math.abs(agora - antes) / antes >= 0.05) {
+      var menos = agora < antes;
+      r.push({ tom: menos ? 'bom' : 'atencao', texto: 'Até hoje vocês gastaram ' + grana(Math.abs(agora - antes), true) + (menos ? ' a menos' : ' a mais') + ' do que no mesmo ponto de ' + nomeMes(ant) + '.' });
+    }
+    if (!r.length) { r.push({ tom: 'bom', texto: 'Tudo em dia: contas cobertas e nenhum limite perto de estourar.' }); }
+    return r;
+  }
+
+  // ---------- perguntas que o próprio cálculo responde ----------
+  var APELIDOS = {
+    mercado: ['mercado', 'supermercado', 'feira', 'compras de casa'], transporte: ['gasolina', 'combustivel', 'uber', 'transporte', 'moto', 'carro'],
+    restaurantes: ['ifood', 'delivery', 'restaurante', 'lanche', 'pizza', 'comer fora'], lazer: ['lazer', 'cinema', 'passeio', 'viagem'],
+    saude: ['farmacia', 'remedio', 'medico', 'saude'], assinaturas: ['assinatura', 'netflix', 'streaming', 'spotify'],
+    moradia: ['aluguel', 'condominio', 'moradia'], contas: ['luz', 'energia', 'agua', 'internet', 'gas']
+  };
+  function acharCategoria(db, q) {
+    var achou = null;
+    db.plano.forEach(function (p) {
+      if (p.tipo === 'neutro' || achou) { return; }
+      var n = limpo(p.categoria);
+      if (q.indexOf(n) >= 0) { achou = p.categoria; return; }
+      Object.keys(APELIDOS).forEach(function (k) {
+        if (!achou && n.indexOf(k) >= 0 && APELIDOS[k].some(function (a) { return new RegExp('\\b' + a + '\\b').test(q); })) { achou = p.categoria; }
+      });
+    });
+    return achou;
+  }
+  function acharMes(q, hoje) {
+    var atual = mesDe(hoje);
+    if (/mes passado|ultimo mes|mes anterior/.test(q)) { return mesMais(atual, -1); }
+    for (var i = 0; i < 12; i++) {
+      if (new RegExp('\\b' + limpo(MESES[i]) + '\\b').test(q)) {
+        var m = atual.slice(0, 4) + '-' + p2(i + 1);
+        return m > atual ? mesMais(m, -12) : m;
+      }
+    }
+    return atual;
+  }
+  function acharValor(q) {
+    var m = q.match(/(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(mil\b)?/);
+    if (!m) { return 0; }
+    var v = parseInt(m[1].replace(/\./g, ''), 10) * 100 + (m[2] ? parseInt((m[2] + '0').slice(0, 2), 10) : 0);
+    return m[3] ? v * 1000 : v;
+  }
+
+  function responder(db, hoje, pergunta) {
+    var q = limpo(pergunta), m = mesAtual(db, hoje), cat, mes, v;
+    function ok(texto, tom) { return { texto: texto, tom: tom || 'neutro' }; }
+
+    // "dá para comprar algo de 300 reais?"
+    v = /(comprar|gastar|cabe|posso|podemos|da pra|da para|consigo)/.test(q) && !/\b(contas?|boletos?|faturas?)\b/.test(q)
+      ? acharValor(q.replace(/\bdia \d+|\b\d+ (dias?|semanas?|mes(es)?)\b/g, '')) : 0;
+    if (v > 0) {
+      var s0 = semana(db, hoje), resta = s0.aperto.saldo - v;
+      if (resta >= db.config.reserva) {
+        return ok('Dá, sim. Gastando ' + grana(v) + ' hoje, o dia mais apertado dos próximos 30 (' + br(s0.aperto.data) + ') ainda fecha com ' + grana(resta) + '.', 'bom');
+      }
+      if (resta >= 0) {
+        return ok('Dá, mas aperta. Em ' + br(s0.aperto.data) + ' vocês ficariam com ' + grana(resta) + ', abaixo da reserva de ' + grana(db.config.reserva) + '.', 'atencao');
+      }
+      return ok('Melhor esperar. Com esse gasto, faltariam ' + grana(-resta) + ' em ' + br(s0.aperto.data) + '.', 'ruim');
+    }
+
+    if (/quanto.*(posso|podemos|da pra|da para|pode).*gastar|quanto.*gastar|limite da semana/.test(q)) {
+      var s = semana(db, hoje);
+      if (s.valor <= 0) { return ok('Nada além das contas, por enquanto. O dia mais apertado é ' + br(s.aperto.data) + ', com ' + grana(s.aperto.saldo) + '.', 'ruim'); }
+      if (/hoje/.test(q)) { return ok('Hoje dá para gastar até ' + grana(s.porDia) + ', já separando as contas dos próximos 30 dias.', 'bom'); }
+      return ok('Até domingo (' + br(s.ate) + ') dá para gastar ' + grana(s.valor) + '. Isso já separa as contas dos próximos 30 dias e a reserva, e inclui mercado, gasolina e lazer.', 'bom');
+    }
+
+    if (/\b(quais|que|lista|proxim\w*|vencem?|faltam?)\b.*(conta|boleto|fatura)|conta.*(vence|a pagar)/.test(q)) {
+      var ate = /semana/.test(q) ? semana(db, hoje).ate : m.fim;
+      var lst = agruparFaturas(emAberto(db, hoje, ate).filter(function (i) { return !i.entrada; }));
+      if (!lst.length) { return ok('Nenhuma conta em aberto até ' + br(ate) + '.', 'bom'); }
+      return ok('Até ' + br(ate) + ' são ' + grana(soma(lst)) + ' em ' + lst.length + (lst.length === 1 ? ' conta:\n' : ' contas:\n') + lst.slice(0, 8).map(function (i) {
+        return br(i.data) + '  ' + i.descricao + ': ' + grana(i.valor) + (i.atrasado ? ' (vencida)' : '');
+      }).join('\n') + (lst.length > 8 ? '\ne mais ' + (lst.length - 8) + '.' : ''));
+    }
+
+    if (/(pagar|cobrir|quitar).*(conta|boleto|fatura|tudo|mes)|conta.*(cabem|fecham)/.test(q)) {
+      if (m.aPagar === 0) { return ok('Não há mais contas em aberto em ' + nomeMes(m.mes) + '.', 'bom'); }
+      if (m.cobre) {
+        return ok('Dá, sim. Faltam ' + grana(m.aPagar) + ' em contas até ' + br(m.fim) + '. Com o saldo de hoje e o que ainda entra, sobram ' + grana(m.noFim) + ', antes dos gastos do dia a dia.', 'bom');
+      }
+      if (m.noFim >= 0) {
+        return ok('No mês cabe, mas as datas não ajudam: em ' + br(m.negativoEm) + ' o saldo fica negativo antes de entrar mais dinheiro. No dia ' + br(m.fim) + ' sobram ' + grana(m.noFim) + '.', 'atencao');
+      }
+      return ok('Não dá com o que está previsto. Faltam ' + grana(-m.noFim) + ' para cobrir as contas até ' + br(m.fim) + '.', 'ruim');
+    }
+
+    if (/quanto.*(gast|foi|deu)|gastamos|gastei|gastou/.test(q)) {
+      cat = acharCategoria(db, q); mes = acharMes(q, hoje);
+      if (cat) {
+        v = soma(despesasDoMes(db, mes, hoje), function (l) { return limpo(l.categoria) === limpo(cat); });
+        var orc = (db.porCategoria[limpo(cat)] || {}).orcamento || 0;
+        return ok(cat + ' em ' + nomeMes(mes) + ': ' + grana(v) + '.' + (orc ? (v > orc ? ' Passou ' + grana(v - orc) + ' do limite.' : ' Ainda cabem ' + grana(orc - v) + ' no limite.') : ''), orc && v > orc ? 'ruim' : 'neutro');
+      }
+      return ok('Em ' + nomeMes(mes) + (mes === m.mes ? ', até hoje,' : '') + ' vocês gastaram ' + grana(soma(despesasDoMes(db, mes, hoje))) + '.');
+    }
+
+    if (/onde.*(gast|dinheiro)|maior(es)? gasto|mais gast|gast.*mais/.test(q)) {
+      mes = acharMes(q, hoje);
+      var top = porCategoria(db, mes, hoje).filter(function (c) { return c.valor > 0; }).slice(0, 3);
+      if (!top.length) { return ok('Ainda não há gastos em ' + nomeMes(mes) + '.'); }
+      return ok('Os maiores gastos de ' + nomeMes(mes) + ':\n' + top.map(function (c, i) { return (i + 1) + '. ' + c.nome + ': ' + grana(c.valor); }).join('\n'));
+    }
+
+    if (/receber|vai entrar|entrar ainda|quanto.*ganh|salario/.test(q)) {
+      var ent = emAberto(db, hoje, m.fim).filter(function (i) { return i.entrada && !i.atrasado; });
+      if (!ent.length) { return ok('Nada mais previsto para entrar até ' + br(m.fim) + '.'); }
+      return ok('Até ' + br(m.fim) + ' ainda entram ' + grana(soma(ent)) + ':\n' + ent.map(function (i) { return br(i.data) + '  ' + i.descricao + ': ' + grana(i.valor); }).join('\n'), 'bom');
+    }
+
+    if (/sobr|resultado|dre|fechar o mes|fim do mes/.test(q)) {
+      mes = acharMes(q, hoje);
+      var d = dre(db, mes, hoje), f = d.aberto ? d.previsto : d.realizado;
+      return ok((d.aberto ? 'A previsão é fechar ' : 'Fechou ') + nomeMes(mes) + ' com ' + (f.resultado >= 0 ? 'resultado positivo de ' : 'resultado negativo de ') + grana(Math.abs(f.resultado)) + ': entraram ' + grana(f.receitas) + ' e saíram ' + grana(f.despesas) + '.' + (d.aberto ? ' Não estou contando gastos do dia a dia que ainda não aconteceram.' : ''), f.resultado >= 0 ? 'bom' : 'ruim');
+    }
+
+    if (/saldo|na conta|temos hoje|dinheiro temos/.test(q)) {
+      return ok('Hoje vocês têm ' + grana(m.saldo) + ' somando as contas.', m.saldo >= 0 ? 'bom' : 'ruim');
+    }
+    return null;
+  }
+
+  // ---------- saídas prontas ----------
+  /* Formato fixo, para o painel da família ler depois sem mexer no app. Valores em reais. */
+  function indicadores(db, hoje) {
+    var m = mesAtual(db, hoje), s = semana(db, hoje), d = dre(db, m.mes, hoje);
+    function r(c) { return Math.round(c) / 100; }
+    return {
+      versao: 1, data: hoje, mes: m.mes,
+      caixa: { saldo: r(m.saldo), aReceber: r(m.aReceber), aPagar: r(m.aPagar), fimDoMes: r(m.noFim), contasCobertas: m.cobre, negativoEm: m.negativoEm || null },
+      semana: { ate: s.ate, podeGastar: r(s.valor), porDia: r(s.porDia) },
+      resultado: { realizado: r(d.realizado.resultado), previsto: r(d.previsto.resultado), receitas: r(d.previsto.receitas), despesas: r(d.previsto.despesas) },
+      recados: recados(db, hoje)
+    };
+  }
+
+  /* O que a IA enxerga: só totais. Nenhuma descrição de compra, conta, banco ou nome. */
+  function resumoParaIA(db, hoje) {
+    var i = indicadores(db, hoje), mes = i.mes, ant = mesMais(mes, -1);
+    function cats(x, corte) {
+      return porCategoria(db, x, corte).map(function (c) {
+        var o = { categoria: c.nome, gasto: c.valor / 100 };
+        if (c.orcamento) { o.limite = c.orcamento / 100; }
+        return o;
+      });
+    }
+    return {
+      hoje: hoje, caixa: i.caixa, semana: i.semana, resultado_do_mes: i.resultado,
+      gastos_mes_atual_ate_hoje: cats(mes, hoje), gastos_mes_anterior_completo: cats(ant, hoje),
+      avisos: i.recados.map(function (x) { return x.texto; })
+    };
+  }
+
+  return {
+    preparar: preparar, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
+    mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
+    pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
+    casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
+    util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
+  };
+})();
+if (typeof module !== 'undefined') { module.exports = LF; }

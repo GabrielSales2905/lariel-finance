@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#050706">
+<title>Lariel Finance</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icones/icone-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topo">
+  <div class="marca"><span class="nome">Lariel</span><span class="sub">Finance</span></div>
+  <div class="estado"><span id="estado" role="status"></span></div>
+  <button class="icone" id="atualizar" aria-label="Atualizar dados">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
+  <button class="icone" id="ajustes" aria-label="Conexão com a planilha">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></button>
+</header>
+<main id="tela" tabindex="-1"></main>
+<nav class="abas" aria-label="Telas">
+  <a href="#inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Início</a>
+  <a href="#contas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Contas</a>
+  <a href="#dre"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V5M17 16V9"/></svg>DRE</a>
+  <a href="#robo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V12a8 8 0 0 1 16 0v8l-4-2H8zM9 12h1.500M13.500 12H15"/></svg>Robô</a>
+</nav>
+<dialog id="acesso" aria-labelledby="acesso-titulo">
+  <h2 id="acesso-titulo">Conexão com a planilha</h2>
+  <p id="acesso-situacao"></p>
+  <label for="acesso-codigo">Link de acesso</label>
+  <textarea id="acesso-codigo" rows="4" autocomplete="off" spellcheck="false" placeholder="Cole aqui o link que termina no seu código"></textarea>
+  <p id="acesso-erro" class="erro" role="alert"></p>
+  <div class="botoes">
+    <button id="acesso-sair" class="botao discreto">Desconectar</button>
+    <button id="acesso-fechar" class="botao discreto">Fechar</button>
+    <button id="acesso-ok" class="botao">Conectar</button>
+  </div>
+</dialog>
+<noscript>Este app precisa de JavaScript.</noscript>
+<script src="core.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

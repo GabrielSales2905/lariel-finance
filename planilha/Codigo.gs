@@ -1,0 +1,327 @@
+/**
+ * Lariel Finance: ponte entre a planilha e o app.
+ * A linha abaixo limita este script a ESTA planilha; ele não enxerga o resto do Drive.
+ * @OnlyCurrentDoc
+ *
+ * Como usar (uma vez só):
+ *   1. Salve, volte para a planilha e recarregue a página: aparece o menu "Lariel Finance".
+ *   2. Menu > 1. Instalar. Cria as abas, os dados fictícios e os códigos de acesso.
+ *   3. Aqui no editor: Implantar > Nova implantação > App da Web.
+ *      Executar como: eu. Quem pode acessar: qualquer pessoa.
+ *   4. Menu > 2. Links de acesso. Cole o endereço da implantação quando pedir.
+ *   5. Opcional: Menu > 3. Ligar o robozinho, com a chave gratuita do Groq.
+ * Quem não tem um código de acesso recebe só "acesso negado".
+ */
+var FUSO = 'America/Sao_Paulo';
+var ENDERECO_APP = 'https://gabrielsales2905.github.io/lariel-finance/';
+var MODELO_IA = 'openai/gpt-oss-120b';
+var LIMITE_IA_DIA = 80;
+
+var ABAS = {
+  lancamentos: { nome: 'Lançamentos', campos: ['id', 'data', 'descricao', 'categoria', 'valor', 'pessoa', 'conta', 'vencimento', 'pago', 'parcela', 'previsao'],
+    titulos: ['ID', 'Data', 'Descrição', 'Categoria', 'Valor', 'Pessoa', 'Conta', 'Vencimento', 'Pago em', 'Parcela', 'Previsão'], larguras: [70, 90, 230, 190, 100, 80, 130, 95, 95, 70, 75] },
+  previsoes: { nome: 'Previsões', campos: ['id', 'descricao', 'categoria', 'pessoa', 'valor', 'frequencia', 'dia', 'inicio', 'fim'],
+    titulos: ['ID', 'Descrição', 'Categoria', 'Pessoa', 'Valor', 'Frequência', 'Dia', 'Início', 'Fim'], larguras: [60, 230, 190, 80, 100, 100, 80, 95, 95] },
+  contas: { nome: 'Contas', campos: ['conta', 'tipo', 'pessoa', 'saldo', 'saldoEm'],
+    titulos: ['Conta', 'Tipo', 'Pessoa', 'Saldo', 'Saldo na abertura do dia'], larguras: [170, 90, 90, 110, 180] },
+  plano: { nome: 'Plano de contas', campos: ['categoria', 'grupo', 'tipo', 'orcamento'],
+    titulos: ['Categoria', 'Grupo na DRE', 'Tipo', 'Limite por mês'], larguras: [220, 160, 110, 120] }
+};
+var DATAS = { data: 1, vencimento: 1, pago: 1, inicio: 1, fim: 1, saldoEm: 1 };
+var VALORES = { valor: 1, saldo: 1, orcamento: 1 };
+
+// ---------------------------------------------------------------- menu
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Lariel Finance')
+    .addItem('1. Instalar', 'instalar')
+    .addItem('2. Links de acesso', 'mostrarAcessos')
+    .addItem('3. Ligar o robozinho', 'ligarRobo')
+    .addSeparator()
+    .addItem('Refazer a aba DRE', 'montarDRE')
+    .addItem('Cancelar links antigos e gerar novos', 'trocarTodosOsAcessos')
+    .addToUi();
+}
+
+// ---------------------------------------------------------------- instalação
+function instalar() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  if (ss.getSheetByName(ABAS.lancamentos.nome)) {
+    SpreadsheetApp.getUi().alert('A planilha já está instalada. Nada foi alterado.');
+    return;
+  }
+  ss.setSpreadsheetTimeZone(FUSO);
+  ss.setSpreadsheetLocale('en_US'); // fórmulas são gravadas em inglês; no fim a planilha volta para pt_BR
+  var demo = gerarDemo(hoje_());
+  ['lancamentos', 'previsoes', 'contas', 'plano'].forEach(function (chave) {
+    criarAba_(ss, chave);
+    escrever_(ss, chave, demo[chave], 2);
+  });
+  var cfg = ss.insertSheet('Configurações');
+  cfg.getRange(1, 1, 4, 2).setValues([['Configuração', 'Valor'], ['Família', 'Lariel'], ['Reserva mínima em conta', 300], ['Dados fictícios', 'sim']]);
+  cabecalho_(cfg, 2); cfg.setColumnWidth(1, 220); cfg.setColumnWidth(2, 140);
+  montarDRE();
+  leiaMe_(ss);
+  ['Página1', 'Sheet1', 'Plan1'].forEach(function (n) {
+    var s = ss.getSheetByName(n);
+    if (s && s.getLastRow() === 0 && ss.getSheets().length > 1) { ss.deleteSheet(s); }
+  });
+  ss.setSpreadsheetLocale('pt_BR');
+  ['gabriel', 'larissa', 'claude'].forEach(function (p) {
+    if (!props.getProperty('CHAVE_' + p)) { novaChave_(p); }
+  });
+  SpreadsheetApp.getUi().alert('Planilha pronta. Agora faça a implantação como App da Web no editor e volte aqui para o item 2 do menu.');
+}
+
+function criarAba_(ss, chave) {
+  var a = ABAS[chave], s = ss.insertSheet(a.nome);
+  s.getRange(1, 1, 1, a.titulos.length).setValues([a.titulos]);
+  cabecalho_(s, a.titulos.length);
+  a.larguras.forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
+  a.campos.forEach(function (c, i) {
+    var col = s.getRange(2, i + 1, s.getMaxRows() - 1, 1);
+    if (DATAS[c]) { col.setNumberFormat('dd/mm/yyyy'); }
+    else if (VALORES[c]) { col.setNumberFormat('#,##0.00'); }
+    else { col.setNumberFormat('@'); }
+  });
+}
+function cabecalho_(s, n) {
+  s.getRange(1, 1, 1, n).setBackground('#0b1a11').setFontColor('#5fe08f').setFontWeight('bold');
+  s.setFrozenRows(1);
+}
+
+/** Refaz a aba DRE a partir do plano de contas. Pode rodar quando quiser. */
+function montarDRE() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), local = ss.getSpreadsheetLocale();
+  ss.setSpreadsheetLocale('en_US');
+  var velha = ss.getSheetByName('DRE');
+  if (velha) { ss.deleteSheet(velha); }
+  var s = ss.insertSheet('DRE'), b = lerTudo_(), datas = b.lancamentos.map(function (l) { return l.data; }).filter(String).sort();
+  var m0 = (datas[0] || hoje_()).slice(0, 7), N = 12, linhas = [], fortes = [];
+  function col(i) { return String.fromCharCode(66 + i); }
+  function linha(nome, f) {
+    var r = [nome];
+    for (var i = 0; i < N; i++) { r.push(f(col(i))); }
+    linhas.push(r);
+    return linhas.length + 1;
+  }
+  var grupos = [];
+  b.plano.forEach(function (p) {
+    if (LF.util.limpo(p.tipo) === 'neutro') { return; }
+    var g = grupos.filter(function (x) { return x.nome === p.grupo; })[0];
+    if (!g) { g = { nome: p.grupo, tipo: LF.util.limpo(p.tipo), cats: [] }; grupos.push(g); }
+    g.cats.push(p.categoria);
+  });
+  function bloco(g) {
+    var topo = linhas.length + 2;
+    fortes.push(linha(g.nome, function (c) { return '=SUM(' + c + (topo + 1) + ':' + c + (topo + g.cats.length) + ')'; }));
+    g.cats.forEach(function (cat) {
+      var r = linhas.length + 2;
+      linha('   ' + cat, function (c) {
+        return "=SUMIFS('Lançamentos'!$E:$E,'Lançamentos'!$D:$D,TRIM($A" + r + "),'Lançamentos'!$B:$B,\">=\"&" + c + "$1,'Lançamentos'!$B:$B,\"<\"&EDATE(" + c + '$1,1))';
+      });
+    });
+    return topo;
+  }
+  function soma(tipo) {
+    return grupos.filter(function (g) { return g.tipo === tipo; }).map(bloco);
+  }
+  function junta(c, ls) { return ls.length ? ls.map(function (l) { return c + l; }).join('+') : '0'; }
+  var rec = soma('receita'), des = soma('despesa');
+  var res = linha('RESULTADO DO MÊS', function (c) { return '=' + junta(c, rec) + '-(' + junta(c, des) + ')'; });
+  var inv = soma('investimento');
+  var sob = linha('SOBRA DEPOIS DE GUARDAR', function (c) { return '=' + c + res + '-(' + junta(c, inv) + ')'; });
+  var topo = ['DRE da família'];
+  for (var i = 0; i < N; i++) { topo.push(data_(LF.util.mesMais(m0, i) + '-01')); }
+  s.getRange(1, 1, 1, N + 1).setValues([topo]);
+  s.getRange(2, 1, linhas.length, N + 1).setValues(linhas);
+  cabecalho_(s, N + 1);
+  s.getRange(1, 2, 1, N).setNumberFormat('mm/yyyy');
+  s.getRange(2, 2, linhas.length, N).setNumberFormat('#,##0.00');
+  s.setFrozenColumns(1); s.setColumnWidth(1, 230);
+  fortes.concat([res, sob]).forEach(function (l) { s.getRange(l, 1, 1, N + 1).setFontWeight('bold').setBackground('#e8f3ec'); });
+  [res, sob].forEach(function (l) { s.getRange(l, 2, 1, N).setNumberFormat('[Blue]#,##0.00;[Red]-#,##0.00;0.00'); });
+  SpreadsheetApp.flush();
+  ss.setSpreadsheetLocale(local);
+}
+
+function leiaMe_(ss) {
+  var s = ss.insertSheet('Leia-me', 0), t = [
+    ['Lariel Finance'],
+    ['Esta planilha é a base do app. O que mudar aqui aparece no celular na próxima atualização.'],
+    [''],
+    ['Lançamentos: uma linha por gasto ou recebimento. O valor é sempre positivo; quem diz se entra ou sai é a categoria. Estorno entra com valor negativo.'],
+    ['Pago em: vazio significa conta a pagar (ou a receber). Com data, já foi.'],
+    ['Cartão: Data é o dia da compra, Vencimento é o dia da fatura. Cada parcela é uma linha, contada no mês em que cai.'],
+    ['Previsões: salários, entregas, aluguel e tudo que se repete. Frequência: Mensal, Semanal, Quinzenal, Anual ou Única. Dia: número (10), dia útil (5 útil) ou dia da semana (sex).'],
+    ['Previsão (coluna em Lançamentos): o ID da previsão que aquele lançamento realizou. Evita contar duas vezes.'],
+    ['Contas: o saldo é o do começo do dia informado ao lado. O app soma os movimentos pagos a partir dessa data.'],
+    ['Plano de contas: cada categoria, seu grupo na DRE e o limite do mês. Tipo: Receita, Despesa, Investimento ou Neutro (transferência e pagamento de fatura não são gasto).'],
+    ['DRE: se criar uma categoria, rode a função montarDRE no Apps Script para ela aparecer.']];
+  s.getRange(1, 1, t.length, 1).setValues(t).setWrap(true).setVerticalAlignment('top');
+  s.setColumnWidth(1, 720); s.setHiddenGridlines(true);
+  s.getRange(1, 1).setFontSize(18).setFontWeight('bold').setFontColor('#0f6b3a');
+}
+
+// ---------------------------------------------------------------- acessos
+function novaChave_(quem) {
+  PropertiesService.getScriptProperties().setProperty('CHAVE_' + quem, (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''));
+}
+/** Mostra o link de cada um. Não compartilhe fora da família. */
+function mostrarAcessos() {
+  var props = PropertiesService.getScriptProperties(), id = props.getProperty('IMPLANTACAO'), ui = SpreadsheetApp.getUi();
+  if (!props.getProperty('CHAVE_gabriel')) { ui.alert('Rode primeiro o item 1. Instalar.'); return; }
+  if (!id) {
+    id = (ui.prompt('Cole o endereço da implantação (termina em /exec)').getResponseText().match(/\/s\/([\w-]{20,})\/exec/) || [])[1];
+    if (!id) { ui.alert('Esse endereço não parece certo. Ele começa com https://script.google.com e termina em /exec.'); return; }
+    props.setProperty('IMPLANTACAO', id);
+  }
+  function campo(titulo, quem, so) {
+    return '<p><b>' + titulo + '</b><br><textarea readonly onclick="this.select()" rows="3" style="width:100%">' +
+      (so ? '' : ENDERECO_APP + '#acesso=') + id + '.' + props.getProperty('CHAVE_' + quem) + '</textarea></p>';
+  }
+  ui.showModalDialog(HtmlService.createHtmlOutput('<div style="font:14px sans-serif">' +
+    campo('Celular do Gabriel', 'gabriel') + campo('Celular da Larissa', 'larissa') +
+    campo('Computador (arquivo .acesso, não mande para ninguém)', 'claude', true) + '</div>').setWidth(520).setHeight(420), 'Links de acesso');
+}
+function ligarRobo() {
+  var ui = SpreadsheetApp.getUi(), k = ui.prompt('Cole a chave do Groq (começa com gsk_)').getResponseText().trim();
+  if (!/^gsk_\w{20,}$/.test(k)) { ui.alert('Essa chave não parece ser do Groq. Nada foi alterado.'); return; }
+  PropertiesService.getScriptProperties().setProperty('GROQ_API_KEY', k);
+  ui.alert('Robozinho ligado.');
+}
+/** Perdeu o celular? Rode isto: os links antigos param de funcionar na hora. */
+function trocarTodosOsAcessos() {
+  ['gabriel', 'larissa', 'claude'].forEach(novaChave_);
+  mostrarAcessos();
+}
+function quem_(chave) {
+  if (typeof chave !== 'string' || !/^[0-9a-f]{64}$/.test(chave)) { return null; }
+  var p = PropertiesService.getScriptProperties().getProperties(), achou = null;
+  ['gabriel', 'larissa', 'claude'].forEach(function (n) { if (p['CHAVE_' + n] && p['CHAVE_' + n] === chave) { achou = n; } });
+  return achou;
+}
+
+// ---------------------------------------------------------------- porta de entrada
+function doGet() { return ContentService.createTextOutput('Lariel Finance: ponte no ar.'); }
+
+function doPost(e) {
+  var r;
+  try {
+    var p = JSON.parse(e.postData.contents), quem = quem_(p.chave);
+    if (!quem) { r = { ok: false, erro: 'acesso_negado' }; }
+    else if (p.acao === 'dados') { r = { ok: true, quem: quem, dados: lerTudo_() }; }
+    else if (p.acao === 'indicadores') { r = { ok: true, indicadores: LF.indicadores(LF.preparar(lerTudo_()), hoje_()) }; }
+    else if (p.acao === 'perguntar') { r = perguntarIA_(String(p.pergunta || '').slice(0, 300)); }
+    else if (p.acao === 'gravar' && quem === 'claude') { r = gravar_(p); }
+    else { r = { ok: false, erro: 'acao_invalida' }; }
+  } catch (x) {
+    console.error(x);
+    r = { ok: false, erro: 'falha_interna' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------------------------------------------------------- leitura e gravação
+function hoje_() { return Utilities.formatDate(new Date(), FUSO, 'yyyy-MM-dd'); }
+function data_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s) ? Utilities.parseDate(s, FUSO, 'yyyy-MM-dd') : ''; }
+function texto_(v) {
+  if (v instanceof Date) { return Utilities.formatDate(v, FUSO, 'yyyy-MM-dd'); }
+  var m = String(v == null ? '' : v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : String(v == null ? '' : v).trim();
+}
+function lerAba_(chave) {
+  var a = ABAS[chave], s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(a.nome);
+  if (!s || s.getLastRow() < 2) { return []; }
+  return s.getRange(2, 1, s.getLastRow() - 1, a.campos.length).getValues().filter(function (l) {
+    return l.some(function (v) { return v !== ''; });
+  }).map(function (l) {
+    var o = {};
+    a.campos.forEach(function (c, i) { o[c] = VALORES[c] ? (l[i] === '' ? '' : Number(l[i]) || 0) : DATAS[c] ? texto_(l[i]) : String(l[i]); });
+    return o;
+  });
+}
+function lerTudo_() {
+  var cfg = {}, s = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Configurações');
+  if (s && s.getLastRow() > 1) { s.getRange(2, 1, s.getLastRow() - 1, 2).getValues().forEach(function (l) { cfg[LF.util.limpo(l[0])] = l[1]; }); }
+  return {
+    demo: LF.util.limpo(cfg['dados ficticios']) === 'sim',
+    config: { familia: cfg.familia || 'Lariel', reserva: Number(cfg['reserva minima em conta']) || 0 },
+    plano: lerAba_('plano'), contas: lerAba_('contas'), previsoes: lerAba_('previsoes'), lancamentos: lerAba_('lancamentos')
+  };
+}
+function escrever_(ss, chave, linhas, aPartirDe) {
+  if (!linhas.length) { return; }
+  var a = ABAS[chave], s = ss.getSheetByName(a.nome), falta = aPartirDe + linhas.length - 1 - s.getMaxRows();
+  if (falta > 0) { s.insertRowsAfter(s.getMaxRows(), falta + 50); }
+  s.getRange(aPartirDe, 1, linhas.length, a.campos.length).setValues(linhas.map(function (o) {
+    return a.campos.map(function (c) {
+      var v = o[c] == null ? '' : o[c];
+      if (DATAS[c]) { return data_(String(v)); }
+      if (VALORES[c]) { return v === '' ? '' : Number(v); }
+      return String(v).replace(/^[=+]/, "'$&"); // texto de extrato nunca vira fórmula
+    });
+  }));
+}
+/** Só o Claude grava. Confere tudo antes; se uma linha estiver errada, não grava nenhuma. */
+function gravar_(p) {
+  var a = ABAS[p.aba], linhas = p.linhas;
+  if (!a || !Array.isArray(linhas)) { return { ok: false, erro: 'aba_ou_linhas_invalidas' }; }
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet(), cats = {}, erros = [];
+    lerAba_('plano').forEach(function (c) { cats[LF.util.limpo(c.categoria)] = 1; });
+    linhas.forEach(function (l, i) {
+      a.campos.forEach(function (c) {
+        if (DATAS[c] && l[c] && !/^\d{4}-\d{2}-\d{2}$/.test(l[c])) { erros.push('linha ' + (i + 1) + ': data inválida em ' + c); }
+        if (VALORES[c] && l[c] !== '' && l[c] != null && !isFinite(l[c])) { erros.push('linha ' + (i + 1) + ': valor inválido'); }
+      });
+      if ((p.aba === 'lancamentos' || p.aba === 'previsoes') && !cats[LF.util.limpo(l.categoria)]) { erros.push('linha ' + (i + 1) + ': categoria fora do plano: ' + l.categoria); }
+      if (p.aba === 'lancamentos' && (!l.id || !l.data)) { erros.push('linha ' + (i + 1) + ': sem ID ou data'); }
+    });
+    if (erros.length) { return { ok: false, erro: 'linhas_invalidas', detalhes: erros.slice(0, 30) }; }
+    var s = ss.getSheetByName(a.nome), novas = linhas, repetidas = 0;
+    if (p.modo === 'substituir') {
+      if (s.getLastRow() > 1) { s.getRange(2, 1, s.getLastRow() - 1, a.campos.length).clearContent(); }
+      escrever_(ss, p.aba, linhas, 2);
+    } else {
+      var tem = {}, k = a.campos[0];
+      lerAba_(p.aba).forEach(function (l) { tem[l[k]] = 1; });
+      novas = linhas.filter(function (l) { if (tem[l[k]]) { repetidas++; return false; } tem[l[k]] = 1; return true; });
+      escrever_(ss, p.aba, novas, s.getLastRow() + 1);
+    }
+    if (p.dadosReais === true) {
+      var cfg = ss.getSheetByName('Configurações'), v = cfg.getDataRange().getValues();
+      v.forEach(function (l, i) { if (LF.util.limpo(l[0]) === 'dados ficticios') { cfg.getRange(i + 1, 2).setValue('não'); } });
+    }
+    SpreadsheetApp.flush();
+    if (p.aba === 'plano') { montarDRE(); }
+    return { ok: true, gravadas: novas.length, repetidas: repetidas };
+  } finally { trava.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- robozinho (Groq)
+function perguntarIA_(pergunta) {
+  var props = PropertiesService.getScriptProperties(), chave = props.getProperty('GROQ_API_KEY'), hoje = hoje_();
+  if (!chave) { return { ok: false, erro: 'ia_desligada' }; }
+  if (!pergunta.trim()) { return { ok: false, erro: 'pergunta_vazia' }; }
+  var uso = JSON.parse(props.getProperty('USO_IA') || '{}');
+  if (uso.dia !== hoje) { uso = { dia: hoje, n: 0 }; }
+  if (uso.n >= LIMITE_IA_DIA) { return { ok: false, erro: 'ia_limite' }; }
+  uso.n++; props.setProperty('USO_IA', JSON.stringify(uso));
+  var db = LF.preparar(lerTudo_());
+  var resp = UrlFetchApp.fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + chave },
+    payload: JSON.stringify({
+      model: MODELO_IA, temperature: 0.2, max_completion_tokens: 900, reasoning_effort: 'low',
+      messages: [
+        { role: 'system', content: 'Você é o robozinho do Lariel Finance, organizador financeiro de um casal brasileiro. Responda em português do Brasil, em até 3 frases curtas, sem tabelas e sem markdown. Use SOMENTE os números do JSON; se a resposta não estiver nele, diga que não tem esse dado. Não refaça contas de saldo, semana ou resultado: elas já vêm prontas. Não recomende investimentos. Valores no formato R$ 1.234,56.' },
+        { role: 'user', content: 'Dados:\n' + JSON.stringify(LF.resumoParaIA(db, hoje)) + '\n\nPergunta: ' + pergunta }]
+    })
+  });
+  if (resp.getResponseCode() === 429) { return { ok: false, erro: 'ia_limite' }; }
+  if (resp.getResponseCode() !== 200) { console.error('Groq ' + resp.getResponseCode()); return { ok: false, erro: 'ia_falhou' }; }
+  var t = (((JSON.parse(resp.getContentText()).choices || [])[0] || {}).message || {}).content;
+  return t ? { ok: true, texto: String(t).trim() } : { ok: false, erro: 'ia_falhou' };
+}

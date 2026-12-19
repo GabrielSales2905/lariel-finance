@@ -1,0 +1,9 @@
+# nada de dado real nem chave no repositório público
+.acesso
+dados/
+*.xlsx
+*.csv
+*.ofx
+*.pdf
+planilha/COLAR_NO_APPS_SCRIPT.gs
+__pycache__/

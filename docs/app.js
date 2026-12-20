@@ -197,13 +197,21 @@
   }
 
   // ---------- início ----------
+  var FALTA = 'Para isso faltam as contas fixas, como aluguel e parcelas, e o que vocês vão receber.';
   function telaInicio() {
     var db = est.db, h = est.hoje, m = calc('mesAtual'), s = calc('semana'), rec = calc('recados'), mes = U.nomeMes(m.mes), fim = U.br(m.fim);
     var feito = calc('dre', m.mes).realizado, pv = calc('previsao', 3), dv = calc('dividas'), falta = s.falta > 0;
     var cabe = m.aPagar === 0 ? 'Tudo pago até ' + fim + '.' : m.cobre ? 'Cabe no saldo.' : m.noFim >= 0 ? 'Aperta em ' + U.br(m.negativoEm) + ': o saldo fica negativo.' : 'Não cabe: faltam ' + grana(-m.noFim, true) + '.';
+    var pode = LF.temPrevisao(db), ate = db.config.ate && db.config.ate < h ? db.config.ate : h;
+    var cheias = LF.saldoHoje(db, h).contas.filter(function (c) { return c.saldo; });
+    if (!pode && m.aPagar === 0) { cabe = 'Nenhuma conta cadastrada ainda.'; }
     var prox = LF.agruparFaturas(LF.emAberto(db, h, U.mais(h, 30)).filter(function (i) { return !i.entrada; })).slice(0, 4);
     return [
       convite && el('div', { classe: 'instalar' }, el('span', {}, 'Deixe o app na tela inicial do celular.'), el('button', { classe: 'botao', aoTocar: instalar }, 'Instalar')),
+      !pode ? el('section', { classe: 'placa heroi' },
+        el('p', { classe: 'titulo' }, 'Nas contas hoje'),
+        el('p', { classe: 'valor ' + (m.saldo < 0 ? 'menos' : 'mais'), 'data-conta': m.saldo, 'data-curto': '1' }, grana(m.saldo, true)),
+        el('p', { classe: 'nota' }, 'Pelo extrato até ' + U.br(ate) + '. O app ainda não diz quanto dá para gastar. ' + FALTA)) :
       el('section', { classe: 'placa heroi' },
         el('p', { classe: 'titulo' }, falta ? 'Está faltando nesta semana' : s.dias === 1 ? 'Sobra para gastar hoje' : 'Sobra para gastar até domingo'),
         el('p', { classe: 'valor ' + (falta || !s.valor ? 'menos' : 'mais'), 'data-conta': falta ? -s.falta : s.valor, 'data-curto': '1' }, grana(falta ? -s.falta : s.valor, true)),
@@ -212,12 +220,13 @@
       el('div', { classe: 'cartoes' },
         cartao('#dre', maiuscula(mes) + ' até hoje', vivo(feito.saldoMes, true), saldoEmPalavra(feito.saldoMes), 'Entraram ' + grana(feito.receitas, true) + ', saíram ' + grana(feito.despesas + feito.dividas, true) + '.'),
         cartao('#contas', 'Falta pagar em ' + mes, vivo(-m.aPagar, true), null, cabe),
-        el('a', { classe: 'cartao largo', href: '#previsao', aoTocar: focar }, el('span', { classe: 'titulo' }, 'Próximos 3 meses'), faisca(pv),
+        pode && el('a', { classe: 'cartao largo', href: '#previsao', aoTocar: focar }, el('span', { classe: 'titulo' }, 'Próximos 3 meses'), faisca(pv),
           el('span', { classe: 'tres' }, pv.meses.map(function (x) { return el('span', {}, maiuscula(U.nomeMes(x.mes)), el('b', {}, num(x.resultado, true)), el('small', {}, saldoEmPalavra(x.resultado))); }))),
         dv.total ? el('a', { classe: 'cartao largo deitado', href: '#metas', aoTocar: function () { est.plano = 'dividas'; } },
           el('span', {}, el('span', { classe: 'titulo' }, 'Dívidas'), el('small', {}, dv.porMes ? 'Parcelas de ' + grana(dv.porMes, true) + ' por mês' + (dv.parte ? ', ' + pct(dv.parte) + ' do que entra' : '') + '.' : 'Nenhuma parcela por mês.')), el('b', {}, num(-dv.total, true))) : null),
+      cheias.length > 1 || !pode ? el('section', {}, el('h2', {}, 'Saldo por conta'), cheias.map(function (c) { return linha(c.conta, num(c.saldo)); }), el('div', { classe: 'linha total' }, el('span', {}, 'Total'), num(m.saldo))) : null,
       el('section', { classe: 'avisos' }, rosto(rec[0].tom), el('div', { classe: 'placa' }, el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); })))),
-      el('section', {}, el('h2', {}, 'Até ' + fim),
+      pode && el('section', {}, el('h2', {}, 'Até ' + fim),
         linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Contas a pagar', num(-m.aPagar)), linha('Dia a dia (estimado)', num(-pv.atual.diaADia)),
         el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(pv.atual.saldoFim))),
       prox.length ? el('section', {}, el('h2', {}, 'Próximas contas'), prox.map(itemConta), el('a', { classe: 'ver', href: '#contas' }, 'Ver todas as contas')) : null
@@ -441,6 +450,12 @@
   // ---------- previsões ----------
   function telaPrevisao() {
     var db = est.db, pv = calc('previsao', 3), a = pv.atual;
+    if (!LF.temPrevisao(db)) {
+      var tip = calc('diaADia').tipico, cs = Object.keys(tip).map(function (c) { return { nome: c, valor: tip[c], tipo: 'despesa' }; }).sort(function (x, y) { return y.valor - x.valor; });
+      return [el('h1', {}, 'Previsão'), el('p', { classe: 'nota' }, 'O app ainda não mostra os próximos meses. ' + FALTA),
+        cs.length ? el('section', {}, el('h2', {}, 'Um mês típico de vocês'), el('p', { classe: 'valor-folha' }, num(-LF.soma(cs), true)),
+          el('p', { classe: 'nota' }, 'O valor do meio dos últimos meses fechados, por categoria. Não inclui parcelas de dívidas.'), barras(cs, true)) : null];
+    }
     function bloco(x) {
       return el('section', { classe: 'placa mesprev' },
         el('h2', {}, maiuscula(U.nomeMes(x.mes))),
@@ -552,9 +567,9 @@
     { tipo: 'divida', nome: 'Abater dívidas', termo: 'Principal, sem os juros', s: -1 }, { tipo: 'investimento', nome: 'Guardar', termo: 'Metas e investimentos', s: -1 },
     { tipo: 'emprestimo', nome: 'Dinheiro emprestado', termo: 'Não é receita: terá de voltar', s: 1 }, { total: 'sobra', nome: 'Sobra de caixa' }];
   function telaDre() {
-    var db = est.db, h = est.hoje, atual = U.mesDe(h), feitos = LF.meses(db, h), ms = feitos.concat([1, 2, 3].map(function (n) { return U.mesMais(atual, n); }));
+    var db = est.db, h = est.hoje, atual = U.mesDe(h), feitos = LF.meses(db, h), pode = LF.temPrevisao(db), ms = pode ? feitos.concat([1, 2, 3].map(function (n) { return U.mesMais(atual, n); })) : feitos;
     if (ms.indexOf(est.mes) < 0) { est.mes = atual; }
-    var p = ms.indexOf(est.mes), d = calc('dre', est.mes), aberto = est.mes === atual, futuro = est.mes > atual, ant = !aberto && p > 0 ? calc('dre', ms[p - 1]) : null;
+    var p = ms.indexOf(est.mes), d = calc('dre', est.mes), aberto = pode && est.mes === atual, futuro = est.mes > atual, ant = !aberto && p > 0 ? calc('dre', ms[p - 1]) : null;
     var A = futuro ? 'projetado' : 'realizado', B = aberto || ms[p - 1] >= atual ? 'projetado' : 'realizado', outra = aberto ? d : ant, cortado = db.config.inicio && U.mesDe(db.config.inicio) === est.mes && db.config.inicio.slice(8) !== '01';
     function vai(m) { var n = ms.indexOf(m) - p; if (!n) { return; } est.mes = m; transicao(function () { desenhar('lado'); }, n > 0 ? 1 : -1, 'filtro'); }
     function ir(n) { return function () { vai(ms[p + n]); }; }
@@ -589,11 +604,11 @@
         el('div', { classe: 'tr cab' }, el('span', {}, 'Toque para abrir'), el('span', {}, futuro ? 'Projetado' : aberto ? 'Realizado' : 'No mês'), el('span', {}, aberto ? 'Projetado' : 'Mês anterior')),
         NIVEIS.map(nivel),
         !futuro && !aberto ? null : el('p', { classe: 'nota explica' }, (aberto ? 'O projetado soma o que já aconteceu, as contas que faltam' : 'Soma as contas e receitas previstas') + ' e o dia a dia estimado.')),
-      matriz('Projeção mês a mês', cols, [
+      pode && matriz('Projeção mês a mês', cols, [
         ['Receita', f('receitas', 1), true], ['Trabalho', f('custos', -1)], ['Viver', f('viver', -1)], ['Operacional', f('operacional', 1), true], ['Juros', f('financeiras', -1)], ['Líquido', f('resultado', 1), true],
         ['Dívidas', f('dividas', -1)], ['Metas', f('guardado', -1)], ['Sobra', f('sobra', 1), true]], 'Aqui a compra no cartão conta no dia da compra. O saldo dia a dia está na Previsão.'),
       futuro ? null : paraOndeFoi(d, est.mes),
-      el('section', {}, el('h2', {}, 'Resultado por mês'), historico(feitos.slice(-5).concat(ms.slice(-3)), h, est.mes, vai), el('p', { classe: 'nota' }, 'As barras apagadas são projeção. Toque num mês para abrir.')),
+      el('section', {}, el('h2', {}, 'Resultado por mês'), historico(pode ? feitos.slice(-5).concat(ms.slice(-3)) : feitos.slice(-8), h, est.mes, vai, pode), el('p', { classe: 'nota' }, (pode ? 'As barras apagadas são projeção. ' : '') + 'Toque num mês para abrir.')),
       lim.length ? el('section', {}, el('h2', {}, 'Limites do mês'), lim.map(function (c) {
         var f = c.valor / c.orcamento, t = el('i', { classe: f > 1 ? 'ruim' : f >= 0.85 ? 'atencao' : '' });
         t.style.width = Math.min(100, f * 100) + '%';
@@ -603,8 +618,8 @@
       pes.length ? el('section', {}, el('h2', {}, 'Gastos por pessoa'), pes.map(function (x) { return linha(x.nome, num(-x.valor)); })) : null
     ];
   }
-  function historico(ms, h, aberto, vai) {
-    var v = ms.map(function (m) { var d = calc('dre', m); return { mes: m, valor: (m >= U.mesDe(h) ? d.projetado : d.realizado).resultado, prev: m >= U.mesDe(h) }; });
+  function historico(ms, h, aberto, vai, pode) {
+    var v = ms.map(function (m) { var d = calc('dre', m), pj = pode && m >= U.mesDe(h); return { mes: m, valor: (pj ? d.projetado : d.realizado).resultado, prev: pj }; });
     function curto(v) { return Math.abs(v) >= 1000000 ? (v < 0 ? '\u2212' : '') + String(Math.round(Math.abs(v) / 10000) / 10).replace('.', ',') + 'k' : grana(v, true).replace('R$\u00a0', ''); }
     var L = Math.min(584, Math.max(288, document.documentElement.clientWidth - 36)), A = 156, topo = 20, baixo = A - 26;
     var mx = Math.max(0, Math.max.apply(null, v.map(function (x) { return x.valor; }))), mn = Math.min(0, Math.min.apply(null, v.map(function (x) { return x.valor; })));

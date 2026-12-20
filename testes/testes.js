@@ -27,7 +27,8 @@ function base() {
       { id: 4, data: '2026-12-11', descricao: 'Entregas', categoria: 'Renda extra', valor: 90, pessoa: 'Beto', conta: 'Banco', pago: '2026-12-11' },
       { id: 5, data: '2026-12-16', descricao: 'Mercado', categoria: 'Mercado', valor: 150.55, pessoa: 'Casa', conta: 'Banco', pago: '2026-12-16' },
       { id: 6, data: '2026-12-12', descricao: 'Loja', categoria: 'Compras pessoais', valor: 300, pessoa: 'Ana', conta: 'Cartão X', vencimento: '2026-12-26' },
-      { id: 7, data: '2026-12-16', descricao: 'Entre contas', categoria: 'Transferência', valor: 400, conta: 'Banco', pago: '2026-12-16' }]
+      { id: 7, data: '2026-12-16', descricao: 'Entre contas', categoria: 'Transferência', valor: 400, conta: 'Banco', pago: '2026-12-16' },
+      { id: 8, data: '2026-12-16', descricao: 'Entre contas', categoria: 'Transferência', valor: -400, conta: 'Banco', pago: '2026-12-16' }]
   };
 }
 var db = LF.preparar(base());
@@ -43,6 +44,13 @@ igual('semanal só sextas', LF.datasDaPrevisao({ frequencia: 'semanal', dia: 'se
 
 // saldo: 1000 - 150,55 (movimentos desde 15/12); transferência não mexe
 igual('saldo de hoje', LF.saldoHoje(db, HOJE).total, 84945);
+igual('saldo de cada conta, com transferência e fatura', (function () {
+  function l(c, v, conta) { return { id: c + v + conta, data: '2026-12-19', descricao: c, categoria: c, valor: v, conta: conta, pago: '2026-12-19' }; }
+  var x = LF.saldoHoje(LF.preparar({ config: {}, plano: [['Bico', 'Receita'], ['Mercado', 'Despesa'], ['Transferência', 'Neutro'], ['Pagamento de fatura', 'Neutro']].map(function (p) { return { categoria: p[0], grupo: 'G', tipo: p[1] }; }),
+    contas: [{ conta: 'A', tipo: 'Conta', saldo: 100, saldoEm: '2026-12-19' }, { conta: 'Dinheiro', tipo: 'Conta', saldo: 0, saldoEm: '2026-12-19' }, { conta: 'X', tipo: 'Cartão' }],
+    lancamentos: [l('Bico', 50, 'A'), l('Mercado', 20, 'Dinheiro'), l('Transferência', -60, 'A'), l('Transferência', 60, 'Dinheiro'), l('Pagamento de fatura', 30, 'A')] }), HOJE);
+  return x.contas.map(function (c) { return c.conta + ' ' + c.saldo / 100; }).concat(x.total / 100);
+})(), ['A 90', 'Dinheiro 40', 130]);
 var m = LF.mesAtual(db, HOJE);
 // a receber: 28/12 salário 2000 + 25/12 entregas 100; a de 18/12 atrasou e não conta
 igual('a receber até o fim do mês', m.aReceber, 210000);
@@ -147,6 +155,11 @@ igual('parcela pesa só no mês em que cai', par.map(function (x) { return [x.co
 var zero = { config: {}, plano: [{ categoria: 'Mercado', grupo: 'E', tipo: 'Despesa', orcamento: 500 }], lancamentos: [], previsoes: [], contas: [{ conta: 'B', tipo: 'Conta', saldo: 1000, saldoEm: HOJE }] };
 var pz = LF.previsao(LF.preparar(zero), HOJE, 3);
 igual('sem histórico usa o limite, e mostra o dia em que acaba', [pz.meses.map(function (x) { return x.resultado / 100; }), pz.meses[2].saldoFim / 100, pz.negativoEm], [[-500, -500, -500], -1000, '2027-02-01']);
+igual('sem previsão cadastrada não fala do futuro', [LF.temPrevisao(LF.preparar(zero)), LF.recados(LF.preparar(zero), HOJE).map(function (x) { return x.texto; }),
+  ['dá para pagar as contas?', 'quanto podemos gastar esta semana?', 'posso comprar algo de 300?', 'quais contas vencem este mês?', 'quanto vamos receber?'].map(function (q) { return /^Ainda não dá para dizer/.test(LF.responder(LF.preparar(zero), HOJE, q).texto); }),
+  LF.responder(LF.preparar(zero), HOJE, 'quanto devemos no total?').texto], [false, ['Para prever os próximos meses, faltam as contas fixas e o que vocês vão receber.'], [true, true, true, true, true], 'As dívidas ainda não foram cadastradas na planilha.']);
+zero.plano.push({ categoria: 'Bico', grupo: 'R', tipo: 'Receita' }, { categoria: 'Luz', grupo: 'C', tipo: 'Despesa' });
+zero.previsoes = ['Bico', 'Luz'].map(function (c, i) { return { id: 'Z' + i, descricao: c, categoria: c, valor: 1, frequencia: 'Mensal', dia: '5', inicio: '2027-01-01' }; });
 igual('avisa mês no vermelho', LF.recados(LF.preparar(zero), HOJE).some(function (x) { return /janeiro, fevereiro e março devem fechar no vermelho/.test(x.texto); }), true);
 tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
 tem('mês que vem', 'como fica o mês que vem?', 'janeiro: superávit', comHistorico());

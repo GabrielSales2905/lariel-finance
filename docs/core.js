@@ -557,7 +557,8 @@ var LF = (function () {
       if (!saldo) { r.grupo = 'quitada'; r.tom = 'bom'; r.texto = 'Quitada.'; }
       else if (prox) {
         r.grupo = 'parcelada'; r.tom = 'bom';
-        r.texto = r.restantes ? (r.restantes === 1 ? 'Falta 1 parcela' : 'Faltam ' + r.restantes + ' parcelas') + ' de ' + grana(prox.valor, true) + '. Acaba em ' + mesAno(r.termina) + '.' : grana(prox.valor, true) + ' por mês.';
+        var varia = prev.some(function (p) { return p.valor !== prev[0].valor; }); // parcelas de valores diferentes: só a próxima é certa
+        r.texto = r.restantes > 1 && varia ? 'Faltam ' + r.restantes + ' parcelas. A próxima é de ' + grana(prox.valor) + '. Acaba em ' + mesAno(r.termina) + '.' : r.restantes ? (r.restantes === 1 ? 'Falta 1 parcela' : 'Faltam ' + r.restantes + ' parcelas') + ' de ' + grana(prox.valor, true) + '. Acaba em ' + mesAno(r.termina) + '.' : grana(prox.valor, true) + ' por mês.';
       } else if (/negocia|atras/.test(d.situacao)) { r.grupo = 'negociar'; r.tom = 'atencao'; r.texto = (/negocia/.test(d.situacao) ? 'Em negociação' : 'Atrasada') + '. Fora da previsão até haver um acordo.'; }
       else { r.grupo = 'sem_data'; r.texto = 'Sem data combinada para devolver.'; }
       return r;

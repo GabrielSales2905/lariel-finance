@@ -194,6 +194,13 @@ var nada = LF.previsao(comHistorico(null, '0'), HOJE, 3);
 igual('combinado de não gastar sai da previsão', [nada.atual].concat(nada.meses).map(function (x) { return x.diaADia; }), [0, 0, 0, 0]);
 igual('avisa gasto no que foi cortado', LF.recados(LF.preparar((function () { var b = base(); b.plano[3].orcamento = 0; return b; })()), HOJE).some(function (x) { return /Mercado: o combinado era não gastar, e já foram R\$.150,55/.test(x.texto); }), true);
 tem('pergunta sobre o que foi cortado', 'posso gastar 100 no mercado?', 'O combinado é não gastar com Mercado.', (function () { var b = base(); b.plano[3].orcamento = 0; b.contas[0].saldo = 5000; return LF.preparar(b); })());
+igual('parcelas de valores diferentes', (function () {
+  var b = base(); b.plano.push({ categoria: 'Parceladas', grupo: 'D', tipo: 'Dívida' });
+  b.dividas = [{ id: 'VX', nome: 'Loja', saldo: 178.82, saldoEm: HOJE, porMes: 102.78, restantes: '3' }];
+  [['PX', 102.78, '2027-01-01', '2027-01-31'], ['PY', 38.02, '2027-02-01', '2027-03-31']].forEach(function (p) { b.previsoes.push({ id: p[0], descricao: 'Loja', categoria: 'Parceladas', valor: p[1], frequencia: 'Mensal', dia: '6', inicio: p[2], fim: p[3], divida: 'VX' }); });
+  var d = LF.preparar(b), x = LF.dividas(d, HOJE).lista[0];
+  return [x.saldo, x.proxima, x.texto.replace(/\u00a0/g, ' '), LF.previsao(d, HOJE, 3).meses.map(function (m) { return m.dividas; })];
+})(), [17882, '2027-01-06', 'Faltam 3 parcelas. A próxima é de R$ 102,78. Acaba em março de 2027.', [10278, 3802, 3802]]);
 tem('meta com hífen no nome', 'quanto falta pro ar-condicionado?', 'Ar-condicionado: guardados R$ 0,00 de R$ 2.500,00', (function () { var b = base(); b.metas = [{ id: 'M1', nome: 'Ar-condicionado', alvo: 2500, guardado: 0, desde: '2027-01-01', prazo: '2027-12-31' }]; return LF.preparar(b); })());
 // saldo 5000, meta de mercado 500 e 150,55 já gastos
 tem('compra cabe na meta', 'queria fazer uma compra de mercado de 100 reais', 'Cabe na meta. Mercado está em R$ 151 de R$ 500 neste mês. Com mais R$ 100, sobram R$ 249 para os 12 dias que faltam do mês.', LF.preparar(b4));

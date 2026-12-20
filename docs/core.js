@@ -349,19 +349,22 @@ var LF = (function () {
   }
 
   /*
-   * Quanto dá para gastar até domingo.
-   * Olha 30 dias (pega sempre um ciclo inteiro de salário e contas), tira a reserva e divide por dia.
-   * Nunca passa do que sobra no dia mais apertado do período.
+   * Quanto dá para gastar por dia, e até domingo.
+   * Olha 30 dias (pega sempre um ciclo inteiro de salário e contas). Para cada dia à frente, divide o que haveria
+   * na conta pelos dias até lá; o menor valor manda, porque gastar mais do que ele deixa aquele dia no vermelho.
+   * Se a reserva não cabe no período, faz a conta sem ela e avisa.
    */
   function semana(db, hoje) {
     var ate = mais(hoje, HORIZONTE - 1), pr = projetar(db, hoje, ate), w = semanaDe(hoje);
     var domingo = mais(hoje, w === 0 ? 0 : 7 - w), n = dif(hoje, domingo) + 1;
-    var livre = pr.dias[pr.dias.length - 1].saldo - db.config.reserva, porDia = livre / HORIZONTE;
-    var teto = pr.menor.saldo - db.config.reserva;
-    var valor = Math.max(0, Math.floor(Math.min(porDia * n, teto) / 100) * 100);
+    function ritmo(piso) {
+      return pr.dias.reduce(function (r, d, k) { var v = (d.saldo - piso) / (k + 1); return !r || v < r.valor ? { valor: v, data: d.data } : r; }, null);
+    }
+    var r = ritmo(db.config.reserva), sem = db.config.reserva > 0 && r.valor < 100;
+    if (sem) { r = ritmo(0); }
     return {
-      ate: domingo, dias: n, valor: valor, porDia: Math.max(0, Math.floor(Math.min(porDia, teto) / 100) * 100),
-      falta: Math.max(0, -Math.min(livre, teto)), livre30: livre, aperto: pr.menor, limitadoPeloAperto: teto < porDia * n, projecao: pr
+      ate: domingo, dias: n, valor: Math.max(0, Math.floor(r.valor * n / 100) * 100), porDia: Math.max(0, Math.floor(r.valor / 100) * 100),
+      limite: r.data, semReserva: sem, falta: Math.max(0, -pr.menor.saldo), aperto: pr.menor, projecao: pr
     };
   }
 
@@ -399,10 +402,8 @@ var LF = (function () {
       if (l.tipo !== 'neutro' && mesConta(db, l.categoria, l.data) === mes) { parcela(l.categoria, l.valor, l.juros, l.data <= hoje ? ['realizado', 'previsto', 'projetado'] : ['previsto', 'projetado']); }
     });
     if (mes >= atual) {
-      casar(db, mesMais(mes, -1) + '-' + VIRA, fimDoMes(mes)).forEach(function (o) {
+      previstasDoMes(db, mes, hoje).forEach(function (o) {
         var p = o.previsao;
-        if (o.lancamento || p.tipo === 'neutro' || mesConta(db, p.categoria, o.data) !== mes) { return; }
-        if (entra(p.tipo) && o.data < hoje && (p.frequencia === 'escala' || !(db.config.ate && o.data > db.config.ate))) { return; }
         parcela(p.categoria, p.valor, jurosPrevisto(db, p, o.data), ['previsto', 'projetado']);
       });
       if (dd) { var e = aindaGasta(dd, mes); Object.keys(e).forEach(function (c) { poe(c, e[c], ['projetado']); }); }
@@ -415,6 +416,30 @@ var LF = (function () {
       return { receitas: r, custos: c, bruto: r - c, viver: v, operacional: r - c - v, financeiras: f, despesas: c + v + f, resultado: r - c - v - f, dividas: d, saldoMes: r - c - v - f - d, guardado: i, emprestado: e, sobra: r - c - v - f - d - i + e };
     }
     return { mes: mes, aberto: mes >= atual, grupos: grupos, realizado: fecha('realizado'), previsto: fecha('previsto'), projetado: fecha('projetado') };
+  }
+
+  /* Previsões que contam no mês e ainda não viraram lançamento. */
+  function previstasDoMes(db, mes, hoje) {
+    return casar(db, mesMais(mes, -1) + '-' + VIRA, fimDoMes(mes)).filter(function (o) {
+      var p = o.previsao;
+      if (o.lancamento || p.tipo === 'neutro' || mesConta(db, p.categoria, o.data) !== mes) { return false; }
+      return !(entra(p.tipo) && o.data < hoje && (p.frequencia === 'escala' || !(db.config.ate && o.data > db.config.ate)));
+    });
+  }
+  /* Cada receita e cada conta do mês, uma por uma. O que se repete (entregas) vira uma linha só. */
+  function itensDoMes(db, mes, hoje) {
+    var r = { entra: [], sai: [] }, por = {};
+    function poe(id, x, data, tipo) {
+      if (tipo === 'neutro' || tipo === 'emprestimo') { return; }
+      if (por[id]) { por[id].valor += x.valor; por[id].vezes++; return; }
+      por[id] = { descricao: x.descricao, categoria: x.categoria, data: data, valor: x.valor, vezes: 1 };
+      r[entra(tipo) ? 'entra' : 'sai'].push(por[id]);
+    }
+    db.lancamentos.forEach(function (l, i) { if (mesConta(db, l.categoria, l.data) === mes) { poe('l' + i, l, l.vencimento, l.tipo); } });
+    previstasDoMes(db, mes, hoje).forEach(function (o) { poe('p' + db.previsoes.indexOf(o.previsao), o.previsao, o.data, o.previsao.tipo); });
+    function ordem(a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : b.valor - a.valor; }
+    r.entra.sort(ordem); r.sai.sort(ordem);
+    return r;
   }
 
   function despesasDoMes(db, mes, hoje) {
@@ -558,7 +583,7 @@ var LF = (function () {
    */
   function diaADia(db, hoje) {
     var atual = mesDe(hoje), ini = db.config.inicio, cheio = !ini ? '' : ini.slice(8) === '01' ? mesDe(ini) : mesMais(mesDe(ini), 1);
-    var ms = meses(db, hoje).filter(function (m) { return m < atual && m >= cheio; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length, janela: 0 };
+    var ms = meses(db, hoje).filter(function (m) { return m < atual && m >= cheio; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length, janela: 0, porDia: 0 };
     var corte = db.config.ate && db.config.ate < hoje ? db.config.ate : hoje, solto = {};
     casar(db, (ms[0] || (ini ? mesDe(ini) : atual)) + '-01', fimDoMes(atual)).forEach(function (o) { if (o.lancamento) { fixos.push(o.lancamento); } });
     db.lancamentos.forEach(function (l) {
@@ -566,7 +591,9 @@ var LF = (function () {
       if (!ms.length && ini && l.data >= ini && l.data <= corte) { solto[l.categoria] = (solto[l.categoria] || 0) + l.valor; }
       var m = r.doMes[mesDe(l.data)] = r.doMes[mesDe(l.data)] || {};
       m[l.categoria] = (m[l.categoria] || 0) + l.valor;
+      if (mesDe(l.data) === atual && l.data <= corte) { r.porDia += l.valor; }
     });
+    r.porDia = mesDe(corte) === atual && +corte.slice(8) >= 5 ? Math.round(r.porDia / +corte.slice(8)) : 0; // ritmo do mês, só com 5 dias ou mais
     var n = ini ? dif(ini, corte) + 1 : 0;
     if (!ms.length && n >= 14) { // nenhum mês inteiro ainda: leva o ritmo do período para 30 dias
       r.janela = n;
@@ -754,6 +781,11 @@ var LF = (function () {
     if (/previs|proximos (\d |tres )?meses|mes que vem|proximo mes/.test(q) && !/\b(contas?|boletos?|faturas?)\b|receber/.test(q)) {
       if (!pode) { return naoSei(); }
       var pv = previsao(db, hoje, 3), quais = /mes que vem|proximo mes/.test(q) ? pv.meses.slice(0, 1) : pv.meses;
+      if (quais.length === 1) {
+        var x1 = quais[0], livre = x1.receitas - x1.contas - x1.guardado;
+        return ok('Em ' + nomeMes(x1.mes) + ' devem entrar ' + grana(x1.receitas, true) + ', e as contas somam ' + grana(x1.contas + x1.guardado, true) + '. ' + (livre > 0 ? 'Sobram ' + grana(livre, true) + ' para o dia a dia, ' + grana(Math.floor(livre / x1.dias / 100) * 100, true) + ' por dia. ' : 'Faltam ' + grana(-livre, true) + ' só para as contas. ') +
+          'No gasto típico, o mês fecha com ' + (x1.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x1.resultado), true) + '.', x1.resultado < 0 ? 'atencao' : 'bom');
+      }
       return ok('Pela previsão:\n' + quais.map(function (x) {
         return nomeMes(x.mes) + ': ' + (x.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x.resultado), true) + ', com ' + grana(x.saldoFim, true) + ' na conta no fim';
       }).join('\n') + '\nJá conta o gasto típico do dia a dia.', quais.some(function (x) { return x.resultado < 0 || x.saldoFim < 0; }) ? 'atencao' : 'bom');
@@ -777,7 +809,7 @@ var LF = (function () {
       var s = semana(db, hoje);
       if (s.valor <= 0) { return ok('Nada além das contas, por enquanto. O dia mais apertado é ' + br(s.aperto.data) + ', com ' + grana(s.aperto.saldo) + '.', 'ruim'); }
       if (/hoje/.test(q)) { return ok('Hoje dá para gastar até ' + grana(s.porDia) + ', já separando as contas dos próximos 30 dias.', 'bom'); }
-      return ok('Até domingo (' + br(s.ate) + ') dá para gastar ' + grana(s.valor) + '. Isso já separa as contas dos próximos 30 dias e a reserva, e inclui mercado, gasolina e lazer.', 'bom');
+      return ok('Até domingo (' + br(s.ate) + ') dá para gastar ' + grana(s.valor) + (s.dias > 1 ? ', ou ' + grana(s.porDia, true) + ' por dia' : '') + '. Isso já separa as contas dos próximos 30 dias' + (s.semReserva ? ', mas não a reserva,' : ' e a reserva,') + ' e inclui mercado, gasolina e lazer.', s.semReserva ? 'atencao' : 'bom');
     }
 
     if (/\b(quais|que|lista|proxim\w*|vencem?|faltam?)\b.*(conta|boleto|fatura)|conta.*(vence|a pagar)/.test(q)) {
@@ -877,7 +909,7 @@ var LF = (function () {
   return {
     preparar: preparar, mesConta: mesConta, viraMes: viraMes, temPrevisao: temPrevisao, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
-    pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
+    itensDoMes: itensDoMes, pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
     dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, previsaoPerto: previsaoPerto, datasDaPrevisao: datasDaPrevisao, soma: soma,
     util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, lerValor: lerValor, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };

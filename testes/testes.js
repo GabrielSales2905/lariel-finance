@@ -80,7 +80,23 @@ igual('conta vencida sem pagamento', LF.mesAtual(LF.preparar(b3), HOJE).atrasada
 var b4 = base(); b4.contas[0].saldo = 5000;
 var s4 = LF.semana(LF.preparar(b4), HOJE);
 // 30 dias (até 17/01): 4849,45 + 2000 + 4 sextas (25,01,08,15) 400 - 900 - 300 - reserva 200 = 5849,45; /30*2 = 389,96
-igual('semana com folga', [s4.ate, s4.dias, s4.livre30, s4.valor], ['2026-12-20', 2, 584945, 38900]);
+igual('semana com folga', [s4.ate, s4.dias, s4.valor, s4.porDia, s4.limite, s4.semReserva], ['2026-12-20', 2, 38900, 19400, '2027-01-17', false]);
+// saldo 2000: o dia que manda é 27/12, com 2000 - 150,55 - 900 + 100 - 300 = 749,45; menos 200 de reserva, em 9 dias
+var b4b = base(); b4b.contas[0].saldo = 2000; var s4b = LF.semana(LF.preparar(b4b), HOJE);
+igual('o dia apertado manda no limite por dia', [s4b.porDia, s4b.limite, s4b.semReserva], [6100, '2026-12-27', false]);
+// saldo 1450: sobram 199,45 em 27/12, menos que a reserva de 200; a conta sai sem ela
+var b4c = base(); b4c.contas[0].saldo = 1450; var s4c = LF.semana(LF.preparar(b4c), HOJE);
+igual('reserva que não cabe é avisada', [s4c.porDia, s4c.limite, s4c.semReserva, s4c.falta], [2200, '2026-12-27', true, 0]);
+// dezembro até 19/12: (150,55 + 300) / 19
+igual('ritmo do dia a dia no mês', LF.diaADia(db, HOJE).porDia, 2371);
+// conta por conta soma o mesmo que o resumo do mês, com salário virando o mês e com metas
+[db, (function () { var b = base(); b.plano[0].grupo = 'Salários'; return LF.preparar(b); })()].forEach(function (x, n) {
+  LF.previsao(x, HOJE, 3).meses.forEach(function (y) {
+    var t = LF.itensDoMes(x, y.mes, HOJE);
+    igual('conta por conta fecha em ' + y.mes + ', caso ' + n, [LF.soma(t.entra), LF.soma(t.sai)], [y.receitas, y.contas + y.guardado]);
+  });
+});
+igual('entregas viram uma linha só', LF.itensDoMes(db, '2027-01', HOJE).entra.map(function (x) { return x.descricao + ' ' + x.vezes + 'x ' + x.valor / 100; }), ['Entregas 5x 500', 'Salário 1x 2000']);
 
 // fatura agrupada
 var fat = LF.agruparFaturas(LF.emAberto(db, HOJE, '2026-12-31')).filter(function (i) { return i.cartao; });
@@ -131,8 +147,8 @@ tem('gasto com viagem não é meta', 'quanto gastamos com viagem?', 'vocês gast
 tem('conta que falta não é meta', 'quais contas faltam?', 'Aluguel', dbm);
 igual('compromissos: só o que sai', LF.compromissos(dbm, HOJE, '2027-01-12').map(function (c) { return c.data + ' ' + c.descricao + ' ' + c.valor / 100; }), ['2026-12-22 Aluguel 900', '2026-12-26 Fatura Cartão X 300', '2027-01-10 Guardar 200']);
 
-// semana no vermelho: o dia mais apertado é 26/12, com 849,45 - 900 + 100 - 300 = -250,55; mais a reserva de 200
-igual('quanto falta na semana', LF.semana(db, HOJE).falta, 45055);
+// semana no vermelho: o dia mais apertado é 26/12, com 849,45 - 900 + 100 - 300 = -250,55
+igual('quanto falta na semana', LF.semana(db, HOJE).falta, 25055);
 igual('com folga não falta nada', LF.semana(LF.preparar(b4), HOJE).falta, 0);
 
 // próximos meses. Mercado: 400, 1000 e 600; o mês típico é 600
@@ -162,7 +178,8 @@ zero.plano.push({ categoria: 'Bico', grupo: 'R', tipo: 'Receita' }, { categoria:
 zero.previsoes = ['Bico', 'Luz'].map(function (c, i) { return { id: 'Z' + i, descricao: c, categoria: c, valor: 1, frequencia: 'Mensal', dia: '5', inicio: '2027-01-01' }; });
 igual('avisa mês no vermelho', LF.recados(LF.preparar(zero), HOJE).some(function (x) { return /janeiro, fevereiro e março devem fechar no vermelho/.test(x.texto); }), true);
 tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
-tem('mês que vem', 'como fica o mês que vem?', 'janeiro: superávit', comHistorico());
+tem('mês que vem', 'como fica o mês que vem?', 'Em janeiro devem entrar', comHistorico());
+tem('mês que vem fecha no azul', 'como fica o mês que vem?', 'o mês fecha com superávit', comHistorico());
 tem('contas do mês que vem não é previsão', 'quais contas vencem no próximo mês?', 'Aluguel', comHistorico());
 
 // DRE profissional e dívidas. Moto: deve 1000 em 01/12, parcela 110, 1% ao mês

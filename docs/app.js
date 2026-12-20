@@ -200,10 +200,11 @@
   var FALTA = 'Para isso faltam as contas fixas, como aluguel e parcelas, e o que vocês vão receber.';
   function telaInicio() {
     var db = est.db, h = est.hoje, m = calc('mesAtual'), s = calc('semana'), rec = calc('recados'), mes = U.nomeMes(m.mes), fim = U.br(m.fim);
-    var feito = calc('dre', m.mes).realizado, pv = calc('previsao', 3), dv = calc('dividas'), falta = s.falta > 0;
+    var feito = calc('dre', m.mes).realizado, pv = calc('previsao', 3), dv = calc('dividas'), falta = s.falta > 0, ritmo = calc('diaADia').porDia;
     var cabe = m.aPagar === 0 ? 'Tudo pago até ' + fim + '.' : m.cobre ? 'Cabe no saldo.' : m.noFim >= 0 ? 'Aperta em ' + U.br(m.negativoEm) + ': o saldo fica negativo.' : 'Não cabe: faltam ' + grana(-m.noFim, true) + '.';
     var pode = LF.temPrevisao(db), ate = db.config.ate && db.config.ate < h ? db.config.ate : h;
     var cheias = LF.saldoHoje(db, h).contas.filter(function (c) { return c.saldo; });
+    var logo = LF.soma(LF.emAberto(db, h, U.mais(m.fim, 10)), function (i) { return !i.entrada && i.data > m.fim; });
     if (!pode && m.aPagar === 0) { cabe = 'Nenhuma conta cadastrada ainda.'; }
     var prox = LF.agruparFaturas(LF.emAberto(db, h, U.mais(h, 30)).filter(function (i) { return !i.entrada; })).slice(0, 4);
     return [
@@ -213,10 +214,12 @@
         el('p', { classe: 'valor ' + (m.saldo < 0 ? 'menos' : 'mais'), 'data-conta': m.saldo, 'data-curto': '1' }, grana(m.saldo, true)),
         el('p', { classe: 'nota' }, 'Pelo extrato até ' + U.br(ate) + '. O app ainda não diz quanto dá para gastar. ' + FALTA)) :
       el('section', { classe: 'placa heroi' },
-        el('p', { classe: 'titulo' }, falta ? 'Está faltando nesta semana' : s.dias === 1 ? 'Sobra para gastar hoje' : 'Sobra para gastar até domingo'),
-        el('p', { classe: 'valor ' + (falta || !s.valor ? 'menos' : 'mais'), 'data-conta': falta ? -s.falta : s.valor, 'data-curto': '1' }, grana(falta ? -s.falta : s.valor, true)),
-        el('p', { classe: 'nota' }, falta ? 'É o que falta para cobrir as contas dos próximos 30 dias e manter a reserva de ' + grana(db.config.reserva, true) + '.'
-          : 'Para mercado, gasolina e lazer. As contas dos próximos 30 dias e a reserva de ' + grana(db.config.reserva, true) + ' já estão separadas.')),
+        el('p', { classe: 'titulo' }, falta ? 'Vai faltar até ' + U.br(s.aperto.data) : 'Dá para gastar por dia'),
+        el('p', { classe: 'valor ' + (falta || !s.porDia ? 'menos' : 'mais'), 'data-conta': falta ? -s.falta : s.porDia, 'data-curto': '1' }, grana(falta ? -s.falta : s.porDia, true)),
+        el('p', { classe: 'nota' }, falta ? 'É o que falta para pagar as contas até lá, mesmo sem nenhum gasto do dia a dia.'
+          : 'De hoje até ' + U.br(s.limite) + ', com todas as contas pagas' + (!db.config.reserva ? '.' : s.semReserva ? '. A reserva de ' + grana(db.config.reserva, true) + ' não cabe nesse período.' : ' e a reserva de ' + grana(db.config.reserva, true) + ' guardada.')),
+        ritmo ? el('p', { classe: 'nota' }, 'Em ' + mes + ' vocês estão gastando ', el('b', {}, grana(ritmo, true)), ' por dia.') : null),
+      pode && blocoMes(pv.meses[0]),
       el('div', { classe: 'cartoes' },
         cartao('#dre', maiuscula(mes) + ' até hoje', vivo(feito.saldoMes, true), saldoEmPalavra(feito.saldoMes), 'Entraram ' + grana(feito.receitas, true) + ', saíram ' + grana(feito.despesas + feito.dividas, true) + '.'),
         cartao('#contas', 'Falta pagar em ' + mes, vivo(-m.aPagar, true), null, cabe),
@@ -228,7 +231,8 @@
       el('section', { classe: 'avisos' }, rosto(rec[0].tom), el('div', { classe: 'placa' }, el('ul', {}, rec.slice(0, 3).map(function (r) { return el('li', { classe: r.tom }, r.texto); })))),
       pode && el('section', {}, el('h2', {}, 'Até ' + fim),
         linha('Nas contas hoje', num(m.saldo)), linha('Ainda entra', num(m.aReceber)), linha('Contas a pagar', num(-m.aPagar)), linha('Dia a dia (estimado)', num(-pv.atual.diaADia)),
-        el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(pv.atual.saldoFim))),
+        el('div', { classe: 'linha total' }, el('span', {}, 'Fica em ' + fim), num(pv.atual.saldoFim)),
+        logo ? el('p', { classe: 'nota' }, 'Não é sobra: de ' + U.br(U.mais(m.fim, 1)) + ' a ' + U.br(U.mais(m.fim, 10)) + ' vencem ' + grana(logo, true) + ' em contas.') : null),
       prox.length ? el('section', {}, el('h2', {}, 'Próximas contas'), prox.map(itemConta), el('a', { classe: 'ver', href: '#contas' }, 'Ver todas as contas')) : null
     ];
   }
@@ -448,6 +452,42 @@
   }
 
   // ---------- previsões ----------
+  /* O mês numa olhada: o que entra, o que já tem dono e quanto sobra por dia. */
+  function blocoMes(x) {
+    var livre = x.receitas - x.contas - x.guardado;
+    return el('section', { classe: 'placa mesprev' },
+      el('h2', {}, maiuscula(U.nomeMes(x.mes))),
+      linha('Vai entrar', num(x.receitas, true)), linha('Contas e parcelas', num(-x.contas, true)), x.guardado ? linha('Guardar para as metas', num(-x.guardado, true)) : null,
+      el('div', { classe: 'linha total' }, el('span', {}, livre >= 0 ? 'Sobra para o dia a dia' : 'Falta só para as contas'), num(livre, true)),
+      livre > 0 ? el('p', { classe: 'nota' }, 'Dá ' + grana(Math.floor(livre / x.dias / 100) * 100, true) + ' por dia para comida, gasolina e o resto.') : null,
+      linha('Dia a dia no ritmo de vocês', num(-x.diaADia, true)),
+      el('div', { classe: 'linha total' }, el('span', {}, x.resultado < 0 ? 'Vai faltar' : 'Vai sobrar'), num(x.resultado, true)),
+      el('p', { classe: 'nota' }, 'Na conta em ' + U.br(U.fimDoMes(x.mes)) + ': ' + grana(x.saldoFim, true) + '.'),
+      x.menor.saldo < 0 && x.saldoFim >= 0 ? el('p', { classe: 'situacao ruim' }, 'Antes do fim do mês o saldo fica negativo. O pior dia é ' + U.br(x.menor.data) + ', com ' + grana(x.menor.saldo, true) + '.') : null,
+      el('div', { classe: 'dois' },
+        el('button', { classe: 'ver', 'aria-haspopup': 'dialog', aoTocar: function () { folhaItens(x); } }, 'Ver conta por conta'),
+        el('button', { classe: 'ver', 'aria-haspopup': 'dialog', aoTocar: function () { folhaMes(x); } }, 'Ver por categoria')));
+  }
+  function folhaItens(x) {
+    var t = LF.itensDoMes(est.db, x.mes, est.hoje), livre = LF.soma(t.entra) - LF.soma(t.sai);
+    function lista(xs, tipo) {
+      return xs.length ? barras(xs.map(function (i) { return { nome: i.descricao, apoio: i.vezes > 1 ? i.vezes + ' vezes no mês' : (tipo ? 'Cai em ' : 'Vence em ') + U.br(i.data), valor: i.valor, tipo: tipo }; })) : el('p', { classe: 'nota' }, 'Nada cadastrado.');
+    }
+    abrirFolha(maiuscula(U.nomeMes(x.mes)) + ', conta por conta', [
+      el('p', { classe: 'valor-folha' }, num(livre, true)), el('p', { classe: 'nota' }, livre >= 0 ? 'É o que sobra para o dia a dia depois das contas.' : 'É o que falta só para as contas.'),
+      el('h3', {}, 'Vai entrar'), lista(t.entra, 'receita'), el('div', { classe: 'linha total' }, el('span', {}, 'Total'), num(LF.soma(t.entra))),
+      el('h3', {}, 'Contas e parcelas'), lista(t.sai), el('div', { classe: 'linha total' }, el('span', {}, 'Total'), num(-LF.soma(t.sai))),
+      el('p', { classe: 'nota' }, 'Sem o dia a dia, que aparece em Ver por categoria.')]);
+  }
+  function folhaMes(x) {
+    function lista(tipo) {
+      return x.categorias.filter(function (c) { return tipo === 'sai' ? LF.gasto(c.tipo) || c.tipo === 'divida' : c.tipo === tipo; }).sort(function (a, b) { return b.valor - a.valor; })
+        .map(function (c) { return { nome: c.nome, apoio: c.estimado ? (c.estimado === c.valor ? 'estimado' : 'parte estimada') : '', valor: c.valor, tipo: c.tipo }; });
+    }
+    abrirFolha(maiuscula(U.nomeMes(x.mes)) + ' por categoria', [el('p', { classe: 'valor-folha' }, num(x.resultado, true)), el('p', { classe: 'nota' }, saldoEmPalavra(x.resultado) + ' previsto para o mês.'),
+      el('h3', {}, 'Entra'), barras(lista('receita'), true), el('h3', {}, 'Sai'), barras(lista('sai'), true),
+      x.guardado ? [el('h3', {}, 'Guardar para as metas'), barras(lista('investimento'), true)] : null]);
+  }
   function telaPrevisao() {
     var db = est.db, pv = calc('previsao', 3), a = pv.atual;
     if (!LF.temPrevisao(db)) {
@@ -455,25 +495,6 @@
       return [el('h1', {}, 'Previsão'), el('p', { classe: 'nota' }, 'O app ainda não mostra os próximos meses. ' + FALTA),
         cs.length ? el('section', {}, el('h2', {}, 'Um mês típico de vocês'), el('p', { classe: 'valor-folha' }, num(-LF.soma(cs), true)),
           el('p', { classe: 'nota' }, 'O valor do meio dos últimos meses fechados, por categoria. Não inclui parcelas de dívidas.'), barras(cs, true)) : null];
-    }
-    function bloco(x) {
-      return el('section', { classe: 'placa mesprev' },
-        el('h2', {}, maiuscula(U.nomeMes(x.mes))),
-        el('p', { classe: 'resultado' }, saldoEmPalavra(x.resultado) + ' de ', el('b', {}, num(x.resultado, true))),
-        linha('Entra', num(x.receitas, true)), linha('Contas e parcelas', num(-x.contas, true)), linha('Dia a dia (estimado)', num(-x.diaADia, true)),
-        x.guardado ? linha('Guardar para as metas', num(-x.guardado, true)) : null,
-        el('div', { classe: 'linha total' }, el('span', {}, 'Na conta em ' + U.br(U.fimDoMes(x.mes))), num(x.saldoFim, true)),
-        x.menor.saldo < 0 && x.saldoFim >= 0 ? el('p', { classe: 'situacao ruim' }, 'No meio do mês o saldo fica negativo, em ' + U.br(x.menor.data) + '.') : null,
-        el('button', { classe: 'ver', 'aria-haspopup': 'dialog', aoTocar: function () { folhaMes(x); } }, 'Ver por categoria'));
-    }
-    function folhaMes(x) {
-      function lista(tipo) {
-        return x.categorias.filter(function (c) { return tipo === 'sai' ? LF.gasto(c.tipo) || c.tipo === 'divida' : c.tipo === tipo; }).sort(function (a, b) { return b.valor - a.valor; })
-          .map(function (c) { return { nome: c.nome, apoio: c.estimado ? (c.estimado === c.valor ? 'estimado' : 'parte estimada') : '', valor: c.valor, tipo: c.tipo }; });
-      }
-      abrirFolha(maiuscula(U.nomeMes(x.mes)) + ' por categoria', [el('p', { classe: 'valor-folha' }, num(x.resultado, true)), el('p', { classe: 'nota' }, saldoEmPalavra(x.resultado) + ' previsto para o mês.'),
-        el('h3', {}, 'Entra'), barras(lista('receita'), true), el('h3', {}, 'Sai'), barras(lista('sai'), true),
-        x.guardado ? [el('h3', {}, 'Guardar para as metas'), barras(lista('investimento'), true)] : null]);
     }
     var trecho = pv;
     if (est.alcance === 'mes') {
@@ -490,7 +511,7 @@
         ['Contas', function (x) { return -x.fluxo.gastos; }], ['Dia a dia', function (x) { return -x.fluxo.diaADia; }],
         ['Dívidas', function (x) { return -x.fluxo.dividas; }], ['Metas', function (x) { return -x.fluxo.guardado; }], ['Termina com', function (x) { return x.fluxo.fim; }, true]],
         maiuscula(U.nomeMes(a.mes)) + ' conta de hoje em diante. A compra no cartão sai no dia da fatura.'),
-      pv.meses.map(bloco),
+      pv.meses.map(blocoMes),
       el('p', { classe: 'nota' }, pv.janela ? 'O dia a dia segue o ritmo dos ' + pv.janela + ' dias de extrato. Com um mês inteiro, fica mais certo.' : pv.historico ? 'O dia a dia é o gasto típico de vocês em ' + (pv.historico === 1 ? 'um mês já fechado' : pv.historico + ' meses já fechados') + ', como mercado e gasolina. O resto vem das contas e receitas cadastradas.'
         : 'Ainda não há um mês fechado na planilha, então o dia a dia usa o limite de cada categoria.')];
   }

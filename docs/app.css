@@ -54,7 +54,7 @@ h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
 .tres { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; font-size: 13px; color: var(--suave); }
 .tres > span { border-left: 2px solid var(--linha); padding-left: 10px; }
 .tres b { display: block; font-size: clamp(16px, 4.700vw, 20px); font-weight: 600; } .tres small { display: block; margin: 0; }
-.mesprev { margin-bottom: 14px; } .mesprev h2 { margin: 0; }
+.mesprev { margin-bottom: 14px; } .mesprev h2 { margin: 0; } .mesprev .linha.total + .nota { margin: 0 0 10px; } .dois { display: flex; flex-wrap: wrap; gap: 4px 22px; } .heroi + .mesprev { margin-bottom: 10px; }
 .mesprev .resultado { margin: 2px 0 8px; } .mesprev .resultado b { font-size: 22px; font-weight: 600; }
 .mesprev details { margin-bottom: -8px; } .mesprev .situacao { padding-left: 14px; position: relative; font-size: 15px; margin-top: 4px; }
 .fecha { margin-bottom: 18px; }

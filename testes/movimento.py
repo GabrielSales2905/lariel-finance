@@ -1,5 +1,6 @@
 """Confere animações, folhas e gráficos: toques rápidos, arrastar, menos movimento, celular lento e saldo negativo.
 Uso: python testes/movimento.py [pasta das imagens]"""
+import time
 import functools
 import http.server
 import sys
@@ -44,7 +45,7 @@ with sync_playwright() as p:
     g = celular()
     g.goto(BASE)
     g.wait_for_selector(".heroi")
-    certo = g.evaluate("() => LF.util.grana(LF.semana(LF.preparar(gerarDemo(new Date().toLocaleDateString('sv'))), new Date().toLocaleDateString('sv')).valor, true)")
+    certo = g.evaluate("() => LF.util.grana(LF.semana(LF.preparar(gerarDemo(new Date().toLocaleDateString('sv'))), new Date().toLocaleDateString('sv')).porDia, true)")
     g.wait_for_timeout(1700)
     ok("número do início termina certo", g.inner_text(".heroi .valor") == certo, g.inner_text(".heroi .valor"))
 
@@ -58,9 +59,11 @@ with sync_playwright() as p:
     g.click(ABA("inicio"))
     g.wait_for_timeout(450)
     g.click(".cartao.largo")
-    g.wait_for_selector(".mesprev")
-    g.wait_for_timeout(600)
-    ok("card leva à previsão e solta o foco", g.evaluate("[...document.querySelectorAll('main *')].every(e => !e.style.viewTransitionName)"))
+    g.wait_for_selector("main h1:text-is('Previsão')")
+    t0 = time.time()
+    while time.time() - t0 < 4 and not g.evaluate("[...document.querySelectorAll('main *')].every(e => !e.style.viewTransitionName)"):
+        g.wait_for_timeout(50)
+    ok("card leva à previsão e solta o foco", time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
 
     # seletor 30 dias / 3 meses
     g.click("text=30 dias")
@@ -70,7 +73,7 @@ with sync_playwright() as p:
 
     # folha: arrastar pouco volta, arrastar muito fecha, tocar fora fecha
     def abre():
-        g.locator(".mesprev .ver").first.click()
+        g.locator(".mesprev .ver", has_text="Ver por categoria").first.click()
         g.wait_for_selector("#folha[open]")
         g.wait_for_timeout(500)
         return g.evaluate("document.querySelector('#folha').getBoundingClientRect().top")
@@ -141,7 +144,7 @@ with sync_playwright() as p:
     g.click("#atualizar")
     g.click(ABA("inicio"))
     g.wait_for_timeout(1500)
-    ok("falta na semana aparece em vermelho", g.inner_text(".heroi .titulo") == "Está faltando nesta semana" and "menos" in g.get_attribute(".heroi .valor", "class") and g.inner_text(".heroi .valor").startswith("\u2212"))
+    ok("falta na semana aparece em vermelho", g.inner_text(".heroi .titulo").startswith("Vai faltar até ") and "menos" in g.get_attribute(".heroi .valor", "class") and g.inner_text(".heroi .valor").startswith("\u2212"))
     FOTOS and g.screenshot(path=str(FOTOS / "8_negativo_inicio.png"))
     g.click(ABA("previsao"))
     g.wait_for_timeout(1500)

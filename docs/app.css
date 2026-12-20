@@ -199,6 +199,19 @@ dialog textarea { width: 100%; background: var(--fundo); border: 1px solid var(-
 @media (max-width: 350px) { main { padding-inline: 14px; } .dre .tr { grid-template-columns: minmax(0, 1fr) 80px 80px; font-size: 14px; } .matriz { font-size: 12px; } .matriz th, .matriz td { padding-left: 3px; } }
 .explica { margin-top: 12px; }
 
+/* ---------- lançar à mão ---------- */
+.lancar { display: grid; gap: 14px; } .lancar p { margin: 0; }
+.campo-l { display: grid; gap: 6px; min-width: 0; } .campo-l > span { font-size: 14px; color: var(--suave); }
+.campo-l input, .campo-l select { width: 100%; min-width: 0; min-height: 46px; border: 1px solid var(--linha); background: var(--fundo); color: var(--texto); border-radius: 8px; padding: 0 12px; font: inherit; font-size: 16px; }
+.campo-l .quanto { font-size: 28px; font-weight: 600; min-height: 58px; }
+.lancar .erro { min-height: 0; } .par { align-items: start; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.escolha { margin: 0; } .escolha [aria-pressed=true] { border-radius: 9px; background: rgba(31, 150, 84, .3); box-shadow: inset 0 0 0 1px var(--capa); }
+.lancar .sugestoes { padding: 0; } .lancar .sugestoes:empty { display: none; }
+.marcar { display: flex; align-items: center; gap: 12px; min-height: 44px; margin: 0; font-weight: 400; } .marcar input { flex: none; width: 22px; height: 22px; accent-color: var(--capa); }
+#recado { position: fixed; z-index: 8; left: 14px; right: 88px; bottom: calc(var(--nav) + 16px); max-width: 420px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--placa2); border: 1px solid var(--capa); border-radius: 8px; padding: 4px 6px 4px 14px; min-height: 48px; font-size: 15px; box-shadow: 0 6px 18px #000; }
+#recado button { color: var(--verde); font-weight: 600; min-height: 40px; padding: 0 10px; }
+.coberto #recado, .trancado #recado { visibility: hidden; }
+
 /* ---------- guardião ---------- */
 [hidden] { display: none !important; }
 #guardiao { position: fixed; z-index: 6; right: max(14px, calc(50vw - 296px)); bottom: calc(var(--nav) + 12px); width: 62px; height: 68px; filter: drop-shadow(0 4px 10px #000) drop-shadow(0 0 1px #35c274); }

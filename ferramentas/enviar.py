@@ -46,6 +46,7 @@ def main() -> None:
     g.add_argument("aba", choices=["lancamentos", "previsoes", "contas", "metas", "dividas", "plano"])
     g.add_argument("arquivo", type=Path)
     g.add_argument("--substituir", action="store_true")
+    g.add_argument("--sem-manuais", action="store_true", help="com --substituir, apaga também o que foi lançado pelo app")
     g.add_argument("--dados-reais", action="store_true")
     g.add_argument("--periodo", nargs=2, metavar=("DESDE", "ATE"), help="de quando até quando vão os extratos, AAAA-MM-DD")
     g.add_argument("--valer", action="store_true")
@@ -67,7 +68,7 @@ def main() -> None:
             return
         r = chamar({"acao": "gravar", "aba": o.aba, "linhas": linhas, "dadosReais": o.dados_reais,
                     "periodo": dict(zip(("inicio", "ate"), o.periodo)) if o.periodo else None,
-                    "modo": "substituir" if o.substituir else "acrescentar"})
+                    "modo": "substituir" if o.substituir else "acrescentar", "semManuais": o.sem_manuais})
         if r.get("ok"):
             r["agenda"] = chamar({"acao": "agenda"})
     print(json.dumps(r, ensure_ascii=False, indent=2))

@@ -10,3 +10,5 @@ Organizador financeiro de família, para celular. A base é uma planilha do Goog
 - `testes/telas.py`: abre o app num Chrome em tamanho de celular e confere telas, chat e trava (Playwright).
 
 Sem código de acesso, o app mostra **dados fictícios**. Não há dado real, chave ou endereço da planilha neste repositório.
+
+O botão de mais, no topo do app, lança uma linha à mão (uma conta que chegou, um gasto em dinheiro) ou uma previsão que se repete todo mês. Pelo celular só dá para apagar o que foi lançado à mão.

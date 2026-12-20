@@ -4,6 +4,7 @@ function Folha(nome) { this.nome = nome; this.c = []; this.max = 1000; }
 Folha.prototype = {
   getName: function () { return this.nome; }, getMaxRows: function () { return this.max; },
   getLastRow: function () { for (var i = this.c.length; i > 0; i--) { if ((this.c[i - 1] || []).some(function (v) { return v !== '' && v != null; })) { return i; } } return 0; },
+  deleteRow: function (l) { if (l > this.max) { throw new Error('fora da folha'); } this.c.splice(l - 1, 1); this.max--; },
   insertRowsAfter: function (a, n) { this.max += n; }, setFrozenRows: function () {}, setFrozenColumns: function () {}, setColumnWidth: function () {}, setHiddenGridlines: function () {},
   getDataRange: function () { return this.getRange(1, 1, this.getLastRow(), 2); },
   getRange: function (l, k, n, m) {

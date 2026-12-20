@@ -22,6 +22,26 @@ try {
   igual('texto não vira fórmula', lerAba_('lancamentos').filter(function (l) { return l.id === 'T1'; })[0].descricao, "'=HACK()");
   var ruim = post({ acao: 'gravar', chave: C, aba: 'lancamentos', linhas: [{ id: 'T2', data: h, categoria: 'Mercado', valor: 1 }, { id: 'T3', data: '19/12', categoria: 'Nada', valor: 'x' }] });
   igual('lote com erro não grava nada', [ruim.erro, ruim.detalhes.length, lerAba_('lancamentos').some(function (l) { return l.id === 'T2'; })], ['linhas_invalidas', 3, false]);
+  // lançar pelo app
+  var item = function (v) { return Object.assign({ data: h, descricao: 'Conta de luz', categoria: 'Contas da casa', valor: 187.4, pessoa: 'Casa', pago: false }, v); };
+  var lanca = function (v, n, k) { return post({ acao: 'lancar', chave: k || G, pedido: n, item: item(v) }); }, antesL = lerAba_('lancamentos').length;
+  igual('celular lança uma conta a pagar', lanca({}, 'aaaaaaaa1'), { ok: true, id: 'MA-G-aaaaaaaa1' });
+  igual('linha gravada certa', (function (l) { return [l.data, l.vencimento, l.pago, l.valor, l.categoria, l.conta, l.previsao]; })(lerAba_('lancamentos').filter(function (l) { return l.id === 'MA-G-aaaaaaaa1'; })[0]), [h, h, '', 187.4, 'Contas da casa', '', '']);
+  igual('tocar duas vezes não duplica', [lanca({}, 'aaaaaaaa1').repetida, lerAba_('lancamentos').length], [true, antesL + 1]);
+  igual('Larissa também lança, já pago', lanca({ pago: true, conta: 'Conta da Ana' }, 'bbbbbbbb1', PROPS.CHAVE_larissa).id, 'MA-L-bbbbbbbb1');
+  igual('liga na previsão', [lanca({ previsao: 'P11' }, 'cccccccc1').ok, lerAba_('lancamentos').slice(-1)[0].previsao], [true, 'P11']);
+  igual('parcela leva a dívida junto', [lanca({ categoria: 'Financiamentos', previsao: 'P14' }, 'cccccccc2').ok, lerAba_('lancamentos').slice(-1)[0].divida], [true, 'V1']);
+  igual('repetir todo mês vira previsão', [lanca({ repete: true, data: LF.util.mesDe(h) + '-07' }, 'dddddddd1').ok, (function (x) { return [x.id, x.frequencia, x.dia, x.valor]; })(lerAba_('previsoes').slice(-1)[0])], [true, ['MA-G-dddddddd1', 'Mensal', '7', 187.4]]);
+  igual('fórmula não entra', [lanca({ descricao: '=HYPERLINK("x")' }, 'eeeeeeee1').ok, lerAba_('lancamentos').slice(-1)[0].descricao.charAt(0)], [true, "'"]);
+  var nl = lerAba_('lancamentos').length, np0 = lerAba_('previsoes').length;
+  igual('recusa o que está errado', [{ valor: -5 }, { valor: 'x' }, { valor: 2e6 }, { descricao: ' ' }, { data: '2026-02-31' }, { data: '19/12' }, { categoria: 'Nada' }, { categoria: 'Transferência entre contas' }, { pago: true, conta: 'Outra' }, { pago: true, conta: 'Cartão Exemplo' }, { pago: true, conta: 'Conta da Ana', data: LF.util.mais(h, 1) }, { previsao: 'P99' }, { previsao: 'P10' }].map(function (v, i) { return lanca(v, 'ffffffff' + i).erro; }).filter(function (e) { return e !== 'item_invalido'; }), []);
+  igual('e não grava nada', [lerAba_('lancamentos').length, lerAba_('previsoes').length, post({ acao: 'lancar', chave: 'x', pedido: 'aaaaaaaa9', item: item({}) }).erro, lanca({}, 'A B').erro], [nl, np0, 'acesso_negado', 'item_invalido']);
+  igual('celular não apaga linha de extrato', [post({ acao: 'apagar', chave: G, id: 'T1' }).erro, lerAba_('lancamentos').length], ['item_invalido', nl]);
+  post({ acao: 'gravar', chave: C, aba: 'lancamentos', modo: 'substituir', linhas: lerAba_('lancamentos').filter(function (l) { return !/^MA-/.test(l.id); }) });
+  igual('refazer a aba guarda o que foi lançado à mão', lerAba_('lancamentos').length, nl);
+  igual('apaga só o pedido', [post({ acao: 'apagar', chave: G, id: 'MA-G-aaaaaaaa1' }).apagadas, lerAba_('lancamentos').length, post({ acao: 'apagar', chave: G, id: 'MA-G-aaaaaaaa1' }).apagadas], [1, nl - 1, 0]);
+  ['MA-L-bbbbbbbb1', 'MA-G-cccccccc1', 'MA-G-cccccccc2', 'MA-G-dddddddd1', 'MA-G-eeeeeeee1'].forEach(function (id) { post({ acao: 'apagar', chave: G, id: id }); });
+  igual('depois de apagar, volta como era', [lerAba_('lancamentos').length, lerAba_('previsoes').length], [antesL, np0 - 1]);
   // agenda
   igual('agenda desligada não faz nada', [post({ acao: 'agenda', chave: C }).erro, Object.keys(AGENDAS).length], ['agenda_desligada', 0]);
   var getUi = SpreadsheetApp.getUi; SpreadsheetApp.getUi = function () { throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); };

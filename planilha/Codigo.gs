@@ -227,6 +227,8 @@ function doPost(e) {
     else if (p.acao === 'dados') { r = { ok: true, quem: quem, dados: lerTudo_() }; }
     else if (p.acao === 'indicadores') { r = { ok: true, indicadores: LF.indicadores(LF.preparar(lerTudo_()), hoje_()) }; }
     else if (p.acao === 'perguntar') { r = perguntarIA_(String(p.pergunta || '').slice(0, 300)); }
+    else if (p.acao === 'lancar') { r = lancar_(p, quem); }
+    else if (p.acao === 'apagar') { r = apagar_(p); }
     else if (p.acao === 'gravar' && quem === 'claude') { r = gravar_(p); }
     else if (p.acao === 'agenda' && quem === 'claude') { r = PropertiesService.getScriptProperties().getProperty('AGENDA_ID') ? sincronizarAgenda_() : { ok: false, erro: 'agenda_desligada' }; }
     else { r = { ok: false, erro: 'acao_invalida' }; }
@@ -316,6 +318,9 @@ function gravar_(p) {
     }
     var s = ss.getSheetByName(a.nome), novas = linhas, repetidas = 0;
     if (p.modo === 'substituir') {
+      // o que a família lançou à mão não some quando a aba é refeita
+      var vem = {}; linhas.forEach(function (l) { vem[l.id] = 1; });
+      if ((p.aba === 'lancamentos' || p.aba === 'previsoes') && p.semManuais !== true) { linhas = linhas.concat(lerAba_(p.aba).filter(function (l) { return A_MAO.test(l.id) && !vem[l.id]; })); }
       if (s.getLastRow() > 1) { s.getRange(2, 1, s.getLastRow() - 1, a.campos.length).clearContent(); }
       escrever_(ss, p.aba, linhas, 2);
     } else {
@@ -331,6 +336,53 @@ function gravar_(p) {
     SpreadsheetApp.flush();
     if (p.aba === 'plano') { montarDRE(); }
     return { ok: true, gravadas: novas.length, repetidas: repetidas };
+  } finally { trava.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- lançar pelo app
+/* O celular só acrescenta uma linha por vez e só apaga o que foi lançado à mão (ID que começa com MA-). */
+var A_MAO = /^MA-[GLC]-[a-z0-9]{8,20}$/;
+function lancar_(p, quem) {
+  var i = p.item || {}, hoje = hoje_(), valor = Math.round(Number(i.valor) * 100) / 100, desc = String(i.descricao || '').trim(), pago = i.pago === true, repete = i.repete === true && !pago;
+  function nao(t) { return { ok: false, erro: 'item_invalido', texto: t }; }
+  if (!/^[a-z0-9]{8,20}$/.test(p.pedido)) { return nao('Pedido sem identificação.'); }
+  if (!(valor > 0 && valor <= 1000000)) { return nao('Confira o valor.'); }
+  if (!desc || desc.length > 80) { return nao('Confira a descrição.'); }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(i.data) || LF.util.mais(i.data, 0) !== i.data || Math.abs(LF.util.dif(hoje, i.data)) > 800) { return nao('Confira a data.'); }
+  if (pago && i.data > hoje) { return nao('A data ainda não chegou.'); }
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
+  try {
+    var b = lerTudo_(), L = LF.util.limpo, id = 'MA-' + quem.charAt(0).toUpperCase() + '-' + p.pedido;
+    function acha(lista, campo, v) { return lista.filter(function (x) { return L(x[campo]) === L(v); })[0]; }
+    if (acha(b.lancamentos, 'id', id) || acha(b.previsoes, 'id', id)) { return { ok: true, id: id, repetida: true }; }
+    var cat = acha(b.plano, 'categoria', i.categoria), conta = pago ? acha(b.contas, 'conta', i.conta) : null, prev = i.previsao && !repete ? acha(b.previsoes, 'id', i.previsao) : null;
+    if (!cat || L(cat.tipo) === 'neutro') { return nao('Essa categoria não está na planilha.'); }
+    if (pago && (!conta || L(conta.tipo) === 'cartao')) { return nao('Essa conta não está na planilha.'); }
+    if (i.previsao && !repete && (!prev || L(prev.categoria) !== L(cat.categoria))) { return nao('Essa previsão mudou. Atualize o app.'); }
+    var pessoa = [b.contas, b.previsoes, b.lancamentos].some(function (x) { return acha(x, 'pessoa', i.pessoa); }) ? String(i.pessoa) : 'Casa', aba = repete ? 'previsoes' : 'lancamentos';
+    var linha = repete ? { id: id, descricao: desc, categoria: cat.categoria, pessoa: pessoa, valor: valor, frequencia: 'Mensal', dia: String(Number(i.data.slice(8))), inicio: i.data }
+      : { id: id, data: i.data, descricao: desc, categoria: cat.categoria, valor: valor, pessoa: pessoa, conta: conta ? conta.conta : '', vencimento: i.data, pago: pago ? i.data : '', previsao: prev ? prev.id : '', meta: prev ? prev.meta : '', divida: prev ? prev.divida : '' };
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    escrever_(ss, aba, [linha], ss.getSheetByName(ABAS[aba].nome).getLastRow() + 1);
+    SpreadsheetApp.flush();
+    return { ok: true, id: id };
+  } finally { trava.releaseLock(); }
+}
+function apagar_(p) {
+  if (!A_MAO.test(p.id)) { return { ok: false, erro: 'item_invalido', texto: 'Só dá para apagar o que foi lançado pelo app.' }; }
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(20000)) { return { ok: false, erro: 'ocupado' }; }
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet(), n = 0;
+    ['lancamentos', 'previsoes'].forEach(function (aba) {
+      var s = ss.getSheetByName(ABAS[aba].nome), ult = s.getLastRow();
+      if (ult < 2) { return; }
+      var ids = s.getRange(2, 1, ult - 1, 1).getValues();
+      for (var i = ids.length - 1; i >= 0; i--) { if (String(ids[i][0]) === p.id) { s.deleteRow(i + 2); n++; } }
+    });
+    SpreadsheetApp.flush();
+    return { ok: true, apagadas: n };
   } finally { trava.releaseLock(); }
 }
 

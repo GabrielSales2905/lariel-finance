@@ -742,6 +742,104 @@
     pronto = { db: null, hoje: '', contas: {} }; est.conversa = []; est.erro = ''; est.avisoTrava = ''; est.aberto = false; est.chat = false; atualizar();
   }
 
+  // ---------- lançar à mão ----------
+  var FEITO_A_MAO = /^MA-/, tempoRecado = 0;
+  function recado(texto, botao, acao) {
+    var r = $('recado');
+    clearTimeout(tempoRecado); r.replaceChildren(el('span', {}, texto), botao ? el('button', { aoTocar: function () { r.hidden = true; acao(); } }, botao) : '');
+    r.hidden = false; tempoRecado = setTimeout(function () { r.hidden = true; }, 7000);
+  }
+  var ERROS = { acesso_negado: 'Link de acesso cancelado.', ocupado: 'A planilha está ocupada. Tente de novo.', acao_invalida: 'A planilha ainda não aceita lançamentos pelo app.' };
+  /* Manda para a planilha e só diz que deu certo depois que ela confirma. */
+  function mandar(corpo) {
+    return chamar(corpo).then(function (r) { if (!r.ok) { throw new Error(r.texto || ERROS[r.erro] || 'A planilha não aceitou. Confira os campos.'); } return r; },
+      function () { throw new Error(navigator.onLine ? 'A planilha não respondeu. Nada foi confirmado; tente de novo.' : 'Sem internet. Nada foi lançado.'); });
+  }
+  function apagar(id) {
+    recado('Apagando…');
+    return mandar({ acao: 'apagar', id: id }).then(function () { recado('Lançamento apagado.'); return atualizar(); }, function (e) { recado(e.message); });
+  }
+  /* Nomes que a família mais usa, com a categoria junto: contas previstas primeiro, depois os mais repetidos. */
+  function conhecidos(entrada) {
+    var vistos = {}, r = [];
+    function poe(x, peso) {
+      var k = U.limpo(x.descricao);
+      if (!k || x.tipo === 'neutro' || LF.entra(x.tipo) !== entrada) { return; }
+      if (!vistos[k]) { vistos[k] = { nome: x.descricao, categoria: x.categoria, pessoa: x.pessoa, peso: 0 }; r.push(vistos[k]); }
+      vistos[k].peso += peso;
+    }
+    est.db.previsoes.forEach(function (p) { poe(p, 1000); }); est.db.lancamentos.forEach(function (l) { poe(l, 1); });
+    return r.sort(function (a, b) { return b.peso - a.peso; }).slice(0, 14);
+  }
+  function abrirLancar() {
+    if (trancado() || !est.db) { return; }
+    if (!acesso()) { abrirFolha('Lançar à mão', [el('p', {}, 'Este celular está na demonstração. Conecte à planilha de vocês para lançar.'), el('div', { classe: 'botoes' }, el('button', { classe: 'botao', aoTocar: function () { $('folha').addEventListener('close', function () { setTimeout(abrirAjustes, 60); }, { once: true }); $('folha').close(); } }, 'Conectar'))]); return; }
+    var db = est.db, hoje = est.hoje, f = { entrada: false, pessoa: 'Casa' }, pedido = Date.now().toString(36) + paraTexto(sorte(6)).replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 6), enviando = false;
+    var pessoas = ['Casa']; db.previsoes.concat(db.contas, db.lancamentos).forEach(function (x) { if (x.pessoa && pessoas.indexOf(x.pessoa) < 0) { pessoas.push(x.pessoa); } });
+    pessoas = pessoas.slice(0, 4);
+    function campo(nome, e) { return el('label', { classe: 'campo-l' }, el('span', {}, nome), e); }
+    function escolha(nomes, rotulo, atual, aoMudar) {
+      var g = el('div', { classe: 'seletor escolha', role: 'group', 'aria-label': rotulo }, nomes.map(function (n) { return el('button', { type: 'button', 'aria-pressed': n === atual, aoTocar: function () { g.marca(n); aoMudar(n); } }, n); }));
+      g.marca = function (n) { Array.prototype.forEach.call(g.children, function (b) { b.setAttribute('aria-pressed', b.textContent === n); }); };
+      return g;
+    }
+    function marcar(id, texto) { var i = el('input', { type: 'checkbox', id: id }), t = el('span', {}, texto), l = el('label', { classe: 'marcar' }, i, t); return { caixa: i, texto: t, linha: l }; }
+    var quanto = el('input', { classe: 'quanto num', id: 'l-valor', inputmode: 'decimal', autocomplete: 'off', placeholder: '0,00', maxlength: '14' });
+    var nome = el('input', { id: 'l-nome', autocomplete: 'off', maxlength: '80', placeholder: 'Ex.: conta de luz' }), chips = el('div', { classe: 'sugestoes' });
+    var cat = el('select', { id: 'l-categoria' }), dia = el('input', { id: 'l-data', type: 'date', value: hoje });
+    var conta = el('select', { id: 'l-conta' }, el('option', { value: '' }, 'Escolha'), db.contas.filter(function (c) { return c.tipo !== 'cartao'; }).map(function (c) { return el('option', {}, c.conta); })), campoConta = campo('Conta', conta);
+    var ja = marcar('l-pago', ''), todo = marcar('l-repete', 'Repete todo mês'), liga = marcar('l-liga', ''), erro = el('p', { classe: 'erro', role: 'alert' }), salvar = el('button', { classe: 'botao', type: 'submit' }, 'Lançar');
+    var quem = escolha(pessoas, 'De quem', 'Casa', function (n) { f.pessoa = n; }), perto = null;
+    ja.caixa.checked = true;
+    function encheTipo() {
+      var grupos = {}, ordem = [];
+      db.plano.forEach(function (p) { if (p.tipo === 'neutro' || LF.entra(p.tipo) !== f.entrada) { return; } if (!grupos[p.grupo]) { grupos[p.grupo] = []; ordem.push(p.grupo); } grupos[p.grupo].push(p.categoria); });
+      cat.replaceChildren(el('option', { value: '' }, 'Escolha')); junta(cat, ordem.map(function (g) { return el('optgroup', { label: g }, grupos[g].map(function (c) { return el('option', {}, c); })); }));
+      chips.replaceChildren(); junta(chips, conhecidos(f.entrada).map(function (x) {
+        return el('button', { type: 'button', aoTocar: function () { nome.value = x.nome; cat.value = x.categoria; if (pessoas.indexOf(x.pessoa) >= 0) { f.pessoa = x.pessoa; quem.marca(x.pessoa); } ajusta(true); } }, x.nome);
+      }));
+    }
+    /* Mostra só o que faz sentido para a data e a categoria escolhidas. novo: a ligação com a previsão volta a vir marcada. */
+    function ajusta(novo) {
+      var futuro = dia.value > hoje;
+      if (futuro) { ja.caixa.checked = false; }
+      ja.linha.hidden = futuro; ja.texto.textContent = f.entrada ? 'Já caiu na conta' : 'Já foi pago';
+      campoConta.hidden = !ja.caixa.checked; todo.linha.hidden = ja.caixa.checked; if (ja.caixa.checked) { todo.caixa.checked = false; }
+      perto = cat.value && dia.value && !todo.caixa.checked ? LF.previsaoPerto(db, cat.value, dia.value, nome.value) : null;
+      if (novo) { liga.caixa.checked = true; }
+      liga.linha.hidden = !perto;
+      if (perto) { liga.texto.textContent = 'No lugar da previsão: ' + perto.previsao.descricao + ', ' + grana(perto.previsao.valor) + ' em ' + U.br(perto.data); }
+    }
+    function envia(e) {
+      e.preventDefault();
+      if (enviando) { return; }
+      var v = LF.util.lerValor(quanto.value), falta = !v ? [quanto, 'Confira o valor. Exemplo: 187,40'] : !nome.value.trim() ? [nome, 'Diga o que é.'] : !cat.value ? [cat, 'Escolha a categoria.'] : !dia.value ? [dia, 'Escolha a data.'] : ja.caixa.checked && !conta.value ? [conta, 'Escolha a conta.'] : null;
+      if (falta) { falta[0].closest('.campo-l').appendChild(erro); erro.textContent = falta[1]; falta[0].focus(); return; }
+      salvar.before(erro);
+      enviando = true; erro.textContent = ''; salvar.disabled = true; salvar.textContent = 'Lançando…';
+      mandar({ acao: 'lancar', pedido: pedido, item: { data: dia.value, descricao: nome.value.trim(), categoria: cat.value, valor: v / 100, pessoa: f.pessoa, pago: ja.caixa.checked, conta: ja.caixa.checked ? conta.value : '', repete: todo.caixa.checked, previsao: perto && liga.caixa.checked ? perto.previsao.id : '' } }).then(function (r) {
+        if (corpo.isConnected) { $('folha').close(); }
+        recado('Lançado: ' + grana(v) + '.', 'Desfazer', function () { apagar(r.id); });
+        return atualizar();
+      }).catch(function (x) { erro.textContent = x.message; enviando = false; salvar.disabled = false; salvar.textContent = 'Lançar'; });
+    }
+    nome.addEventListener('change', function () { ajusta(true); }); cat.addEventListener('change', function () { ajusta(true); }); dia.addEventListener('change', function () { ajusta(true); });
+    ja.caixa.addEventListener('change', function () { ajusta(); }); todo.caixa.addEventListener('change', function () { ajusta(); });
+    var meus = db.lancamentos.filter(function (l) { return FEITO_A_MAO.test(l.id); }).map(function (l) { return { x: l, data: l.data }; }).concat(db.previsoes.filter(function (p) { return FEITO_A_MAO.test(p.id); }).map(function (p) { return { x: p, data: p.inicio, mes: true }; }))
+      .sort(function (a, b) { return a.x.id.slice(5) < b.x.id.slice(5) ? 1 : -1; }).slice(0, 12);
+    var corpo = el('form', { classe: 'lancar', novalidate: '' }, db.demo ? el('p', { classe: 'nota' }, 'A planilha ainda está com dados fictícios. O que lançar agora é só teste.') : null,
+      escolha(['Saiu', 'Entrou'], 'Saiu ou entrou', 'Saiu', function (n) { f.entrada = n === 'Entrou'; encheTipo(); ajusta(true); }),
+      campo('Valor', quanto), campo('O que é', nome), chips,
+      el('div', { classe: 'par' }, campo('Categoria', cat), campo('Dia', dia)), liga.linha, ja.linha, campoConta, todo.linha,
+      el('div', { classe: 'campo-l' }, el('span', {}, 'De quem'), quem), salvar,
+      meus.length ? el('details', { classe: 'tabela' }, el('summary', {}, 'Lançados à mão'), el('ul', { classe: 'lista' }, meus.map(function (m) {
+        var certo = false, b = el('button', { type: 'button', classe: 'ver', 'aria-label': 'Apagar ' + m.x.descricao, aoTocar: function () { if (!certo) { certo = true; b.textContent = 'Apagar mesmo?'; return; } $('folha').close(); apagar(m.x.id); } }, 'Apagar');
+        return el('li', {}, el('span', { classe: 'item' }, m.x.descricao, el('small', {}, grana(m.x.valor) + (m.mes ? ', todo mês' : ', ' + U.br(m.data)))), b);
+      }))) : null);
+    corpo.addEventListener('submit', envia); encheTipo(); ajusta(true);
+    abrirFolha('Lançar à mão', corpo);
+  }
+
   // ---------- montagem ----------
   var TELAS = { inicio: telaInicio, contas: telaContas, previsao: telaPrevisao, metas: telaPlanos, dre: telaDre };
   var ORDEM = Object.keys(TELAS), ultima = '';
@@ -781,6 +879,7 @@
   function conectar(a) { localStorage.setItem(GUARDA_ACESSO, JSON.stringify(a)); localStorage.removeItem(GUARDA_DADOS); est.db = null; est.conversa = []; est.erro = ''; if (trancado()) { desenhar(); return Promise.resolve(); } return atualizar(); }
   function instalar() { if (convite) { convite.prompt(); convite = null; desenhar(); } }
 
+  $('lancar').addEventListener('click', abrirLancar);
   $('atualizar').addEventListener('click', atualizar);
   $('ajustes').addEventListener('click', abrirAjustes);
   prepararFolha($('acesso')); prepararFolha($('folha'));

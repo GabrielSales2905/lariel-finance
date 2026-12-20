@@ -84,9 +84,18 @@ with sync_playwright() as p:
             FOTOS and g.screenshot(path=str(FOTOS / "4_previsao_toda.png"), full_page=True)
 
     # trava
+    enviados = []
     def google(r):
-        pedidos.append(json.loads(r.request.post_data)["acao"])
-        r.fulfill(json={"ok": True, "dados": bruto}, headers={"Access-Control-Allow-Origin": "*"})
+        corpo = json.loads(r.request.post_data)
+        pedidos.append(corpo["acao"])
+        extra = {"dados": bruto}
+        if corpo["acao"] == "lancar":
+            enviados.append(corpo)
+            i, extra = corpo["item"], {"id": "MA-G-" + corpo["pedido"]}
+            bruto["lancamentos"].append({"id": extra["id"], "data": i["data"], "vencimento": i["data"], "descricao": i["descricao"], "categoria": i["categoria"], "valor": i["valor"], "pessoa": i["pessoa"], "conta": i["conta"], "pago": i["data"] if i["pago"] else "", "previsao": i["previsao"]})
+        if corpo["acao"] == "apagar":
+            bruto["lancamentos"] = [x for x in bruto["lancamentos"] if x["id"] != corpo["id"]]
+        r.fulfill(json={"ok": True, **extra}, headers={"Access-Control-Allow-Origin": "*"})
     c.route("https://script.google.com/**", google)
     s = c.new_cdp_session(g)
     s.send("WebAuthn.enable")
@@ -114,6 +123,62 @@ with sync_playwright() as p:
     g.reload()
     g.wait_for_selector(".heroi")
     ok("reabrir pede a digital sozinho", True)
+
+    # lançar à mão
+    antes = len(bruto["lancamentos"])
+    g.click("#lancar")
+    g.wait_for_selector("#folha[open] .lancar")
+    g.wait_for_timeout(500)
+    ok("formulário cabe na largura", g.evaluate("document.documentElement.scrollWidth") == 360 and g.evaluate("(c => c.scrollWidth <= c.clientWidth)(document.querySelector('#folha-corpo'))"))
+    foto("8_lancar")
+    g.click(".lancar .botao")
+    ok("sem valor, avisa e não envia", "valor" in g.inner_text(".lancar .erro") and not enviados)
+    g.fill("#l-valor", "187,40")
+    g.click(".lancar .sugestoes button >> text=Energia")
+    ok("tocar no nome preenche a categoria", g.input_value("#l-categoria") == "Contas da casa" and g.input_value("#l-nome") == "Energia")
+    g.evaluate("() => { const d = document.querySelector('#l-data'); d.value = LF.util.mais(new Date().toLocaleDateString('sv'), 3); d.dispatchEvent(new Event('change')); }")
+    ok("não liga na previsão errada", "Internet" not in g.inner_text(".lancar").split("Categoria")[1])
+    ok("data futura esconde conta e pago", not g.is_visible("#l-conta") and not g.is_visible("#l-pago") and g.is_visible("#l-repete"))
+    foto("8_lancar_cheio")
+    g.evaluate("document.querySelector('#folha-corpo').scrollTop = 9999")
+    foto("8_lancar_fim")
+    g.click(".lancar .botao")
+    g.wait_for_selector("#recado >> text=Lançado")
+    g.wait_for_selector("#folha", state="hidden")
+    ok("envia uma vez, com tudo", len(enviados) == 1 and enviados[0]["item"]["valor"] == 187.4 and enviados[0]["item"]["pago"] is False and len(enviados[0]["pedido"]) >= 8)
+    foto("8_lancado")
+    g.click("#recado >> text=Desfazer")
+    g.wait_for_selector("#recado >> text=apagado")
+    ok("desfazer apaga", len(bruto["lancamentos"]) == antes)
+    g.click("#lancar")
+    g.fill("#l-valor", "50")
+    g.click(".lancar .escolha button >> text=Entrou")
+    ok("entrou mostra só categorias de entrada", "Salário" in g.inner_text("#l-categoria") and "Mercado" not in g.inner_text("#l-categoria"))
+    g.fill("#l-nome", "Bico")
+    g.select_option("#l-categoria", "Renda extra")
+    g.click(".lancar .botao")
+    ok("já caiu pede a conta", "conta" in g.inner_text(".lancar .erro"))
+    c.set_offline(True)
+    g.select_option("#l-conta", index=1)
+    c.unroute("https://script.google.com/**")
+    g.click(".lancar .botao")
+    g.wait_for_selector(".lancar .erro >> text=Nada")
+    ok("sem internet: avisa e guarda o que digitou", g.input_value("#l-nome") == "Bico" and g.is_enabled(".lancar .botao"))
+    erros[:] = [e for e in erros if "ERR_INTERNET" not in e]
+    c.set_offline(False)
+    c.route("https://script.google.com/**", google)
+    g.click(".lancar .botao")
+    g.wait_for_selector("#folha", state="hidden")
+    ok("tenta de novo com o mesmo pedido", enviados[-1]["item"]["pago"] and enviados[-1]["item"]["conta"])
+    g.click("#lancar")
+    g.click(".lancar summary")
+    g.click(".lancar .lista button")
+    ok("apagar pede confirmação", len(bruto["lancamentos"]) == antes + 1)
+    foto("8_apagar")
+    g.click(".lancar .lista button")
+    g.wait_for_selector("#recado >> text=apagado")
+    ok("apagar pela lista", len(bruto["lancamentos"]) == antes)
+    g.wait_for_timeout(600)
 
     # sair e voltar
     sai = """v => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); }"""

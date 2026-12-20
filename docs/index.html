@@ -17,6 +17,8 @@
 <header class="topo">
   <div class="marca" id="marca"><span class="sub">Finance</span></div>
   <div class="estado"><span id="estado" role="status"></span></div>
+  <button class="icone" id="lancar" aria-label="Lançar à mão" aria-haspopup="dialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="icone" id="atualizar" aria-label="Atualizar dados">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
   <button class="icone" id="ajustes" aria-label="Conexão com a planilha">
@@ -33,6 +35,7 @@
 </nav>
 <button id="guardiao" aria-label="Perguntar ao guardião" aria-expanded="false" aria-controls="chat"></button>
 <section id="chat" role="dialog" aria-label="Conversa com o guardião" hidden></section>
+<div id="recado" role="status" hidden></div>
 <div id="trava" hidden></div>
 <dialog id="folha" class="folha" aria-labelledby="folha-titulo">
   <div class="pega"><h2 id="folha-titulo"></h2><button class="icone fechar" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>

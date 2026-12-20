@@ -198,6 +198,18 @@ var b5 = base(); b5.config.ate = '2026-12-18'; b5.lancamentos.push({ id: 9, data
 igual('venceu depois do extrato: a conferir, não atrasada', [LF.mesAtual(LF.preparar(b5), '2026-12-21').atrasadas, LF.emAberto(LF.preparar(b5), '2026-12-21', '2026-12-31').filter(function (i) { return i.conferir; }).length], [0, 1]);
 igual('lembra de mandar extrato novo', LF.recados(LF.preparar(b5), '2026-12-28').some(function (x) { return /só até 18\/12/.test(x.texto); }), true);
 
+// lançar à mão
+igual('valor digitado', ['187,40', '1.234,56', '1234.56', '1.500', 'R$ 90', '12.345.678,9', '0', '', 'abc', '-5', '1,2,3'].map(U.lerValor), [18740, 123456, 123456, 150000, 9000, 1234567890, null, null, null, null, null]);
+igual('acha a previsão que a conta realiza', (function (o) { return [o.previsao.id, o.data]; })(LF.previsaoPerto(db, 'Moradia', '2026-12-20')), ['A', '2026-12-22']);
+igual('previsão já realizada não é oferecida', LF.previsaoPerto(db, 'Moradia', '2026-11-22'), null);
+igual('luz não toma o lugar da internet', (function () {
+  var b = base(); ['Energia|15', 'Internet|22'].forEach(function (x, i) { b.previsoes.push({ id: 'C' + i, descricao: x.split('|')[0], categoria: 'Contas', pessoa: 'Casa', valor: 100, frequencia: 'Mensal', dia: x.split('|')[1], inicio: '2026-11-01' }); });
+  b.plano.push({ categoria: 'Contas', grupo: 'Casa', tipo: 'Despesa' });
+  function acha(n) { var o = LF.previsaoPerto(LF.preparar(b), 'Contas', '2026-12-21', n); return o && o.previsao.id + ' ' + o.data; }
+  return [acha('energia'), acha('Internet'), acha('Gás')];
+})(), ['C0 2026-12-15', 'C1 2026-12-22', null]);
+igual('categoria sem previsão', LF.previsaoPerto(db, 'Mercado', '2026-12-20'), null);
+
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));
 igual('IA não recebe nomes nem descrições', ['Banco', 'Loja', 'Beto', 'Ana', 'Pix', 'Cartão X'].filter(function (t) { return ia.indexOf(t) >= 0; }), []);

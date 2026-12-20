@@ -46,6 +46,14 @@ var LF = (function () {
     return (neg && a > 0 ? '\u2212' : '') + txt;
   }
 
+  /* O que a pessoa digitou vira centavos: 1.234,56 ou 1234.56 ou 1.500. Nulo se não der para entender. */
+  function lerValor(t) {
+    var s = String(t == null ? '' : t).replace(/r\$|\s/gi, '');
+    if (!/^\d[\d.]*(,\d{0,2})?$/.test(s)) { return null; }
+    if (s.indexOf(',') >= 0 || !/^\d+\.\d{1,2}$/.test(s)) { s = s.replace(/\./g, '').replace(',', '.'); }
+    return Math.round(Number(s) * 100) || null;
+  }
+
   // ---------- tipos do plano de contas ----------
   /*
    * receita, custo (trabalhar, COGS), despesa (viver, SG&A) e financeira (juros) formam o resultado.
@@ -207,6 +215,22 @@ var LF = (function () {
       return !l.x.previsao && l.cat === p.cat && l.pes === p.pes && (p.x.tipo === 'receita' || l.des === p.des);
     });
     return oc.filter(function (o) { return o.data >= de && o.data <= ate; });
+  }
+
+  /*
+   * A previsão que um lançamento novo realiza: mesma categoria, ainda sem lançamento, a mais perto da data.
+   * Com mais de uma na categoria (luz e internet em "Contas da casa"), só vale a de mesmo nome.
+   */
+  function previsaoPerto(db, categoria, data, nome) {
+    var melhor = null, dist = 0, cat = limpo(categoria), mesmas = db.previsoes.filter(function (p) { return limpo(p.categoria) === cat; });
+    var iguais = mesmas.filter(function (p) { return limpo(p.descricao) === limpo(nome); }), valem = iguais.length ? iguais : mesmas.length === 1 ? mesmas : [];
+    if (!valem.length) { return null; }
+    casar(db, mais(data, -45), mais(data, 45)).forEach(function (o) {
+      var x = Math.abs(dif(o.data, data));
+      if (o.lancamento || valem.indexOf(o.previsao) < 0 || x > (JANELA[o.previsao.frequencia] || 30)) { return; }
+      if (!melhor || x < dist) { melhor = o; dist = x; }
+    });
+    return melhor;
   }
 
   // ---------- caixa ----------
@@ -825,8 +849,8 @@ var LF = (function () {
     preparar: preparar, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
     pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
-    dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, datasDaPrevisao: datasDaPrevisao, soma: soma,
-    util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
+    dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, previsaoPerto: previsaoPerto, datasDaPrevisao: datasDaPrevisao, soma: soma,
+    util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, lerValor: lerValor, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };
 })();
 if (typeof module !== 'undefined') { module.exports = LF; }

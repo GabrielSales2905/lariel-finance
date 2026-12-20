@@ -223,6 +223,15 @@ igual('luz não toma o lugar da internet', (function () {
 })(), ['C0 2026-12-15', 'C1 2026-12-22', null]);
 igual('categoria sem previsão', LF.previsaoPerto(db, 'Mercado', '2026-12-20'), null);
 
+// renda por dia em escala 5x1, recebida no dia seguinte
+var esc = { frequencia: 'escala', dia: '5x1', inicio: '2026-12-23', fim: '' };
+igual('escala 5x1', LF.datasDaPrevisao(esc, '2026-12-20', '2027-01-04').map(U.br), ['23/12', '24/12', '25/12', '26/12', '27/12', '29/12', '30/12', '31/12', '01/01', '02/01', '04/01']);
+igual('escala olhando do meio', LF.datasDaPrevisao(esc, '2027-01-02', '2027-01-05').map(U.br), ['02/01', '04/01', '05/01']);
+igual('escala: dia que passou sem cair não vira cobrança', (function () {
+  var b = base(); b.previsoes = [{ id: 'E', descricao: 'Entregas', categoria: b.plano[0].categoria, valor: 100, frequencia: 'Escala', dia: '5x1', inicio: U.mais(HOJE, -3), fim: U.mais(HOJE, 1) }];
+  return LF.emAberto(LF.preparar(b), HOJE, U.mais(HOJE, 1)).filter(function (i) { return i.descricao === 'Entregas'; }).map(function (i) { return i.data; });
+})(), [HOJE, U.mais(HOJE, 1)]);
+
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));
 igual('IA não recebe nomes nem descrições', ['Banco', 'Loja', 'Beto', 'Ana', 'Pix', 'Cartão X'].filter(function (t) { return ia.indexOf(t) >= 0; }), []);

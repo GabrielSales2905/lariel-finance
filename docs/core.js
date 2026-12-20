@@ -10,7 +10,8 @@ var LF = (function () {
   var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto',
     'setembro', 'outubro', 'novembro', 'dezembro'];
   var DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
-  var JANELA = { mensal: 14, semanal: 3, quinzenal: 6, unica: 30, anual: 45 };
+  var JANELA = { mensal: 14, semanal: 3, quinzenal: 6, unica: 30, anual: 45, escala: 0 };
+  function janela(p) { return p.frequencia in JANELA ? JANELA[p.frequencia] : 30; }
   var DIAS_ATRASO = 30; // até quantos dias para trás uma conta prevista e não paga ainda é cobrada
   var HORIZONTE = 30;   // dias olhados à frente para dizer quanto dá para gastar
 
@@ -175,6 +176,9 @@ var LF = (function () {
       var alvo = DIAS.indexOf(p.dia.slice(0, 3));
       if (alvo < 0) { alvo = p.inicio ? semanaDe(p.inicio) : 5; }
       for (d = de; d <= ate; d = mais(d, 1)) { if (semanaDe(d) === alvo) { entra(d); } }
+    } else if (p.frequencia === 'escala' && p.inicio) { // "5x1": 5 dias sim, 1 não, contando do início
+      var e = p.dia.match(/(\d+)\s*(?:x|por)\s*(\d+)/) || [0, 1, 0], volta = +e[1] + +e[2];
+      for (d = de < p.inicio ? p.inicio : de; d <= ate; d = mais(d, 1)) { if (dif(p.inicio, d) % volta < +e[1]) { entra(d); } }
     } else if (p.frequencia === 'quinzenal' && p.inicio) {
       var salto = Math.max(0, Math.ceil(dif(p.inicio, de) / 14));
       for (d = mais(p.inicio, salto * 14); d <= ate; d = mais(d, 14)) { entra(d); }
@@ -205,7 +209,7 @@ var LF = (function () {
     function passo(serve) {
       oc.forEach(function (o) {
         if (o.lancamento) { return; }
-        var jan = JANELA[o.previsao.frequencia] || 30, melhor = null, dist = jan + 1;
+        var jan = janela(o.previsao), melhor = null, dist = jan + 1;
         perto.forEach(function (l, i) {
           var x = Math.abs(o.dia - l.dia);
           if (x < dist && !usados[i] && serve(o.chave, l)) { dist = x; melhor = i; }
@@ -231,7 +235,7 @@ var LF = (function () {
     if (!valem.length) { return null; }
     casar(db, mais(data, -45), mais(data, 45)).forEach(function (o) {
       var x = Math.abs(dif(o.data, data));
-      if (o.lancamento || valem.indexOf(o.previsao) < 0 || x > (JANELA[o.previsao.frequencia] || 30)) { return; }
+      if (o.lancamento || valem.indexOf(o.previsao) < 0 || x > janela(o.previsao)) { return; }
       if (!melhor || x < dist) { melhor = o; dist = x; }
     });
     return melhor;
@@ -278,7 +282,7 @@ var LF = (function () {
     });
     casar(db, mais(hoje, -DIAS_ATRASO), ate).forEach(function (o) {
       var p = o.previsao;
-      if (o.lancamento || p.tipo === 'neutro') { return; }
+      if (o.lancamento || p.tipo === 'neutro' || (p.frequencia === 'escala' && o.data < hoje)) { return; } // média por dia: o que passou vale pelo extrato
       junta({
         data: o.data, descricao: p.descricao, categoria: p.categoria, pessoa: p.pessoa, valor: p.valor,
         entrada: entra(p.tipo), tipo: p.tipo, conta: '', cartao: false, parcela: '', previsto: true
@@ -391,7 +395,7 @@ var LF = (function () {
       casar(db, mes + '-01', fimDoMes(mes)).forEach(function (o) {
         var p = o.previsao;
         if (o.lancamento || p.tipo === 'neutro') { return; }
-        if (entra(p.tipo) && o.data < hoje && !(db.config.ate && o.data > db.config.ate)) { return; }
+        if (entra(p.tipo) && o.data < hoje && (p.frequencia === 'escala' || !(db.config.ate && o.data > db.config.ate))) { return; }
         parcela(p.categoria, p.valor, jurosPrevisto(db, p, o.data), ['previsto', 'projetado']);
       });
       if (dd) { var e = aindaGasta(dd, mes); Object.keys(e).forEach(function (c) { poe(c, e[c], ['projetado']); }); }

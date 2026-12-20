@@ -165,7 +165,7 @@ function leiaMe_(ss) {
     ['Lançamentos: uma linha por gasto ou recebimento. O valor é sempre positivo; quem diz se entra ou sai é a categoria. Estorno entra com valor negativo. Transferência são duas linhas: valor negativo na conta de onde saiu, positivo na conta onde entrou.'],
     ['Pago em: vazio significa conta a pagar (ou a receber). Com data, já foi.'],
     ['Cartão: Data é o dia da compra, Vencimento é o dia da fatura. Cada parcela é uma linha, contada no mês em que cai.'],
-    ['Previsões: salários, entregas, aluguel e tudo que se repete. Frequência: Mensal, Semanal, Quinzenal, Anual ou Única. Dia: número (10), dia útil (5 útil) ou dia da semana (sex).'],
+    ['Previsões: salários, entregas, aluguel e tudo que se repete. Frequência: Mensal, Semanal, Quinzenal, Anual, Única ou Escala. Dia: número (10), dia útil (5 útil), dia da semana (sex) ou, na Escala, 5x1 (5 dias sim e 1 não, contando do Início).'],
     ['Previsão (coluna em Lançamentos): o ID da previsão que aquele lançamento realizou. Evita contar duas vezes.'],
     ['Contas: o saldo é o do começo do dia informado ao lado. O app soma os movimentos pagos a partir dessa data.'],
     ['Metas: valor, prazo e quanto já havia guardado no início. A coluna Meta em Lançamentos e Previsões leva o ID da meta que recebe o depósito. Retirada entra com valor negativo.'],

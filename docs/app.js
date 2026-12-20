@@ -6,7 +6,7 @@
   var INTERVALO = 5 * 60 * 1000;
   var TRAVAR_APOS = 2 * 60 * 1000; // tempo fora do app até pedir a digital de novo
   var LUZ = { ruim: '#ff6b61', atencao: '#f0b541' };
-  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Como ficam os próximos 3 meses?', 'Quanto devemos no total?', 'Como estão as metas?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Quanto gastamos de mercado?', 'Quanto ainda vamos receber?'];
+  var SUGESTOES = ['Dá para pagar as contas deste mês?', 'Quanto podemos gastar esta semana?', 'Como ficam os próximos 3 meses?', 'Quanto devemos no total?', 'Como estão as metas?', 'Onde estamos gastando mais?', 'Quais contas vencem este mês?', 'Posso pedir um lanche de 40 reais?', 'Quanto ainda vamos receber?'];
 
   var est = { db: null, hoje: '', origem: 'demo', quando: 0, erro: '', carregando: false, filtro: 'pagar', mes: '', conversa: [], pensando: false, aberto: false, autenticando: false, saiuEm: 0, avisoTrava: '', chat: false, alcance: 'tudo', plano: '' };
   var convite = null;
@@ -460,8 +460,10 @@
       linha('Vai entrar', num(x.receitas, true)), linha('Contas e parcelas', num(-x.contas, true)), x.guardado ? linha('Guardar para as metas', num(-x.guardado, true)) : null,
       el('div', { classe: 'linha total' }, el('span', {}, livre >= 0 ? 'Sobra para o dia a dia' : 'Falta só para as contas'), num(livre, true)),
       livre > 0 ? el('p', { classe: 'nota' }, 'Dá ' + grana(Math.floor(livre / x.dias / 100) * 100, true) + ' por dia para comida, gasolina e o resto.') : null,
-      linha('Dia a dia no ritmo de vocês', num(-x.diaADia, true)),
+      x.naMeta ? linha('Metas de gasto', num(-x.naMeta, true)) : null,
+      x.diaADia - x.naMeta > 0 ? linha(x.naMeta ? 'Outros gastos (estimado)' : 'Se mantiver o ritmo de antes', num(x.naMeta - x.diaADia, true)) : null,
       el('div', { classe: 'linha total' }, el('span', {}, x.resultado < 0 ? 'Vai faltar' : 'Vai sobrar'), num(x.resultado, true)),
+      !x.naMeta ? el('p', { classe: 'nota' }, 'Ainda sem metas de gasto. Quando elas entrarem, esta conta usa as metas.') : null,
       el('p', { classe: 'nota' }, 'Na conta em ' + U.br(U.fimDoMes(x.mes)) + ': ' + grana(x.saldoFim, true) + '.'),
       x.menor.saldo < 0 && x.saldoFim >= 0 ? el('p', { classe: 'situacao ruim' }, 'Antes do fim do mês o saldo fica negativo. O pior dia é ' + U.br(x.menor.data) + ', com ' + grana(x.menor.saldo, true) + '.') : null,
       el('div', { classe: 'dois' },
@@ -512,14 +514,14 @@
         ['Dívidas', function (x) { return -x.fluxo.dividas; }], ['Metas', function (x) { return -x.fluxo.guardado; }], ['Termina com', function (x) { return x.fluxo.fim; }, true]],
         maiuscula(U.nomeMes(a.mes)) + ' conta de hoje em diante. A compra no cartão sai no dia da fatura.'),
       pv.meses.map(blocoMes),
-      el('p', { classe: 'nota' }, pv.janela ? 'O dia a dia segue o ritmo dos ' + pv.janela + ' dias de extrato. Com um mês inteiro, fica mais certo.' : pv.historico ? 'O dia a dia é o gasto típico de vocês em ' + (pv.historico === 1 ? 'um mês já fechado' : pv.historico + ' meses já fechados') + ', como mercado e gasolina. O resto vem das contas e receitas cadastradas.'
-        : 'Ainda não há um mês fechado na planilha, então o dia a dia usa o limite de cada categoria.')];
+      el('p', { classe: 'nota' }, pv.meses[0].naMeta ? 'O dia a dia usa as metas de gasto. Onde não há meta, vale o gasto típico de vocês. O resto vem das contas e receitas cadastradas.' : pv.janela ? 'O dia a dia segue o ritmo dos ' + pv.janela + ' dias de extrato. Com um mês inteiro, fica mais certo.' : pv.historico ? 'O dia a dia é o gasto típico de vocês em ' + (pv.historico === 1 ? 'um mês já fechado' : pv.historico + ' meses já fechados') + ', como mercado e gasolina. O resto vem das contas e receitas cadastradas.'
+        : 'Ainda não há um mês fechado nem metas de gasto, então o dia a dia fica de fora.')];
   }
 
   // ---------- metas ----------
   function telaPlanos() {
-    var atual = est.plano || (est.db.dividas.length ? 'dividas' : 'metas');
-    return [el('h1', {}, 'Dívidas e metas'), seletor(['dividas', 'metas'], ['Dívidas', 'Metas'], atual, function (k) { est.plano = k; }), atual === 'dividas' ? blocoDividas() : blocoMetas()];
+    var atual = est.plano || 'gastos';
+    return [el('h1', {}, 'Dívidas e metas'), seletor(['gastos', 'dividas', 'metas'], ['Gastos', 'Dívidas', 'Guardar'], atual, function (k) { est.plano = k; }), atual === 'gastos' ? blocoGastos() : atual === 'dividas' ? blocoDividas() : blocoMetas()];
   }
   function blocoDividas() {
     var dv = calc('dividas');
@@ -561,7 +563,7 @@
   }
   function blocoMetas() {
     var ms = calc('metas');
-    if (!ms.length) { return el('p', { classe: 'nota' }, 'Nenhuma meta na planilha ainda.'); }
+    if (!ms.length) { return el('p', { classe: 'nota' }, 'Nenhuma meta de guardar dinheiro ainda. Aqui vão ficar a reserva de emergência, as viagens e os outros planos, com quanto já foi guardado e quando cada um chega.'); }
     function total(campo) { return ms.reduce(function (t, m) { return t + m[campo]; }, 0); }
     return [
       el('section', {}, linha('Já guardado', vivo(total('guardado'))), linha('Falta no total', grana(total('falta'))), linha('Depósitos previstos por mês', grana(total('porMes')))),
@@ -576,6 +578,30 @@
                 el('ul', { classe: 'lista' }, dep.slice(0, 24).map(function (l) { return el('li', {}, el('span', { classe: 'item' }, l.descricao, el('small', {}, U.br(l.pago) + '/' + l.pago.slice(0, 4))), num(l.valor)); }))]);
             } }, 'Ver depósitos') : null));
       })];
+  }
+
+  /* Uma barra por meta de gasto. O toque abre as compras daquela categoria. */
+  function barrasDeMeta(lista, mes) {
+    return lista.map(function (c) {
+      var f = c.valor / c.orcamento, t = el('i', { classe: f > 1 ? 'ruim' : f >= 0.85 ? 'atencao' : '' });
+      t.style.width = Math.min(100, f * 100) + '%';
+      return el('button', { classe: 'limite nasce', 'aria-haspopup': 'dialog', aoTocar: function () { folhaGastos(c.nome, [c.nome], mes); } }, el('span', { classe: 'cima' }, el('span', {}, c.nome), el('span', { classe: 'num' }, grana(c.valor, true), el('small', {}, ' de ' + grana(c.orcamento, true)))),
+        el('span', { classe: 'trilho' }, t), el('small', {}, f > 1 ? 'Passou ' + grana(c.valor - c.orcamento) : 'Restam ' + grana(c.orcamento - c.valor)));
+    });
+  }
+  function blocoGastos() {
+    var h = est.hoje, mes = U.mesDe(h), dias = U.dif(h, U.fimDoMes(mes)), tip = calc('diaADia').tipico;
+    var ms = LF.porCategoria(est.db, mes, h).filter(function (c) { return c.orcamento > 0; }).sort(function (a, b) { return b.valor / b.orcamento - a.valor / a.orcamento; });
+    if (!ms.length) {
+      var cs = Object.keys(tip).map(function (c) { return { nome: c, valor: tip[c], tipo: 'despesa' }; }).sort(function (x, y) { return y.valor - x.valor; }).slice(0, 8);
+      return [el('p', { classe: 'nota' }, 'Nenhuma meta de gasto ainda. Com elas, o app avisa quando vocês chegam perto do teto, e a previsão passa a usar as metas.'),
+        cs.length ? el('section', {}, el('h2', {}, 'Um mês típico de vocês'), el('p', { classe: 'nota' }, 'Para ajudar a escolher os valores.'), barras(cs, true)) : null];
+    }
+    var meta = ms.reduce(function (t, c) { return t + c.orcamento; }, 0), foi = LF.soma(ms), cabe = ms.reduce(function (t, c) { return t + Math.max(0, c.orcamento - c.valor); }, 0);
+    return [el('section', {}, el('p', { classe: 'titulo' }, 'Ainda cabe nas metas de ' + U.nomeMes(mes)), el('p', { classe: 'valor-folha' }, vivo(cabe, true)),
+        linha('Metas do mês', grana(meta, true)), linha('Já gasto', num(-foi, true)), linha('Dias que faltam', String(dias))),
+      el('section', {}, el('h2', {}, 'Por categoria'), barrasDeMeta(ms, mes)),
+      el('p', { classe: 'nota' }, 'Antes de comprar, pergunte ao robô: "Posso pedir um lanche de 40 reais?" Ele diz se cabe na meta.')];
   }
 
   // ---------- DRE ----------
@@ -631,12 +657,7 @@
         ['Dívidas', f('dividas', -1)], ['Metas', f('guardado', -1)], ['Sobra', f('sobra', 1), true]], 'Aqui a compra no cartão conta no dia da compra. O saldo dia a dia está na Previsão.'),
       futuro ? null : paraOndeFoi(d, est.mes),
       el('section', {}, el('h2', {}, 'Resultado por mês'), historico(pode ? feitos.slice(-5).concat(ms.slice(-3)) : feitos.slice(-8), h, est.mes, vai, pode), el('p', { classe: 'nota' }, (pode ? 'As barras apagadas são projeção. ' : '') + 'Toque num mês para abrir.')),
-      lim.length ? el('section', {}, el('h2', {}, 'Limites do mês'), lim.map(function (c) {
-        var f = c.valor / c.orcamento, t = el('i', { classe: f > 1 ? 'ruim' : f >= 0.85 ? 'atencao' : '' });
-        t.style.width = Math.min(100, f * 100) + '%';
-        return el('button', { classe: 'limite nasce', 'aria-haspopup': 'dialog', aoTocar: function () { folhaGastos(c.nome, [c.nome], est.mes); } }, el('span', { classe: 'cima' }, el('span', {}, c.nome), el('span', { classe: 'num' }, grana(c.valor, true), el('small', {}, ' de ' + grana(c.orcamento, true)))),
-          el('span', { classe: 'trilho' }, t), el('small', {}, f > 1 ? 'Passou ' + grana(c.valor - c.orcamento) : 'Restam ' + grana(c.orcamento - c.valor)));
-      })) : null,
+      lim.length ? el('section', {}, el('h2', {}, 'Metas de gasto'), barrasDeMeta(lim, est.mes)) : null,
       pes.length ? el('section', {}, el('h2', {}, 'Gastos por pessoa'), pes.map(function (x) { return linha(x.nome, num(-x.valor)); })) : null
     ];
   }

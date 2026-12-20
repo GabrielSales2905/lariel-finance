@@ -583,7 +583,7 @@ var LF = (function () {
    */
   function diaADia(db, hoje) {
     var atual = mesDe(hoje), ini = db.config.inicio, cheio = !ini ? '' : ini.slice(8) === '01' ? mesDe(ini) : mesMais(mesDe(ini), 1);
-    var ms = meses(db, hoje).filter(function (m) { return m < atual && m >= cheio; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length, janela: 0, porDia: 0 };
+    var ms = meses(db, hoje).filter(function (m) { return m < atual && m >= cheio; }).slice(-3), fixos = [], r = { tipico: {}, doMes: {}, meses: ms.length, janela: 0, porDia: 0, metas: {} };
     var corte = db.config.ate && db.config.ate < hoje ? db.config.ate : hoje, solto = {};
     casar(db, (ms[0] || (ini ? mesDe(ini) : atual)) + '-01', fimDoMes(atual)).forEach(function (o) { if (o.lancamento) { fixos.push(o.lancamento); } });
     db.lancamentos.forEach(function (l) {
@@ -598,14 +598,9 @@ var LF = (function () {
     if (!ms.length && n >= 14) { // nenhum mês inteiro ainda: leva o ritmo do período para 30 dias
       r.janela = n;
       Object.keys(solto).forEach(function (c) { var x = Math.round(solto[c] / n * 30); if (x > 0) { r.tipico[c] = x; } });
-      return r;
+      return comMetas(db, r);
     }
-    if (!ms.length) { // sem histórico, vale o limite do plano de contas
-      var prevista = {};
-      db.previsoes.forEach(function (p) { prevista[limpo(p.categoria)] = 1; });
-      db.plano.forEach(function (p) { if (gasto(p.tipo) && p.orcamento && !prevista[limpo(p.categoria)]) { r.tipico[p.categoria] = p.orcamento; } });
-      return r;
-    }
+    if (!ms.length) { return comMetas(db, r); } // sem histórico, valem só as metas de gasto
     var cats = {};
     ms.forEach(function (m) { Object.keys(r.doMes[m] || {}).forEach(function (c) { cats[c] = 1; }); });
     Object.keys(cats).forEach(function (c) {
@@ -613,6 +608,16 @@ var LF = (function () {
       var x = v.length % 2 ? v[k] : Math.round((v[k - 1] + v[k]) / 2);
       if (x > 0) { r.tipico[c] = x; }
     });
+    return comMetas(db, r);
+  }
+  /*
+   * Onde há meta de gasto, ela vale no lugar do gasto típico: a previsão mostra o combinado, não o hábito.
+   * Categoria com conta prevista fica de fora, porque a conta já entra por inteiro.
+   */
+  function comMetas(db, r) {
+    var prevista = {};
+    db.previsoes.forEach(function (p) { prevista[limpo(p.categoria)] = 1; });
+    db.plano.forEach(function (p) { if (gasto(p.tipo) && p.orcamento > 0 && !prevista[limpo(p.categoria)]) { r.tipico[p.categoria] = r.metas[p.categoria] = p.orcamento; } });
     return r;
   }
   /* Quanto do mês típico ainda falta gastar no mês, por categoria. */
@@ -629,11 +634,12 @@ var LF = (function () {
   function previsao(db, hoje, n) {
     var atual = mesDe(hoje), ultimo = mesMais(atual, n || 3), dd = diaADia(db, hoje), pr = projetar(db, hoje, fimDoMes(ultimo)), lista = [], porMes = {};
     for (var m = atual; m <= ultimo; m = mesMais(m, 1)) {
-      var d = dre(db, m, hoje, dd), x = d.previsto, total = d.projetado.despesas - x.despesas, cats = [];
+      var d = dre(db, m, hoje, dd), x = d.previsto, total = d.projetado.despesas - x.despesas, cats = [], naMeta = 0;
       d.grupos.forEach(function (g) {
-        g.categorias.forEach(function (c) { if (c.projetado) { cats.push({ nome: c.nome, tipo: g.tipo, valor: c.projetado, estimado: c.projetado - c.previsto }); } });
+        g.categorias.forEach(function (c) { if (dd.metas[c.nome]) { naMeta += c.projetado - c.previsto; }
+          if (c.projetado) { cats.push({ nome: c.nome, tipo: g.tipo, valor: c.projetado, estimado: c.projetado - c.previsto }); } });
       });
-      porMes[m] = { mes: m, receitas: x.receitas, contas: x.despesas + x.dividas, dividas: x.dividas, diaADia: total, resultado: x.saldoMes - total, guardado: x.guardado, dre: d,
+      porMes[m] = { mes: m, receitas: x.receitas, contas: x.despesas + x.dividas, dividas: x.dividas, diaADia: total, naMeta: naMeta, resultado: x.saldoMes - total, guardado: x.guardado, dre: d,
         saldoFim: 0, menor: null, categorias: cats, dias: m === atual ? dif(hoje, fimDoMes(m)) + 1 : ultimoDia(m),
         fluxo: { inicio: 0, entra: 0, emprestado: 0, gastos: 0, diaADia: total, dividas: 0, guardado: 0, fim: 0 } };
       lista.push(porMes[m]);
@@ -685,8 +691,8 @@ var LF = (function () {
     porCategoria(db, mes, hoje).filter(function (c) { return c.orcamento > 0 && c.valor >= c.orcamento * 0.85; })
       .sort(function (a, b) { return b.valor / b.orcamento - a.valor / a.orcamento; }).slice(0, 2).forEach(function (c) {
         r.push(c.valor > c.orcamento
-          ? { tom: 'ruim', texto: c.nome + ' passou do limite em ' + grana(c.valor - c.orcamento) + '.' }
-          : { tom: 'atencao', texto: c.nome + ' já usou ' + Math.round(c.valor / c.orcamento * 100) + '% do limite do mês.' });
+          ? { tom: 'ruim', texto: c.nome + ' passou da meta em ' + grana(c.valor - c.orcamento) + '.' }
+          : { tom: 'atencao', texto: c.nome + ' já usou ' + Math.round(c.valor / c.orcamento * 100) + '% da meta do mês.' });
       });
     // compara o mesmo pedaço dos dois meses, para não comparar meio mês com mês inteiro
     var corte = ant + '-' + p2(Math.min(+hoje.slice(8, 10), ultimoDia(ant)));
@@ -702,23 +708,40 @@ var LF = (function () {
   }
 
   // ---------- perguntas que o próprio cálculo responde ----------
+  // do mais específico para o mais geral: a primeira lista que servir decide a categoria
   var APELIDOS = {
-    combustivel: ['gasolina', 'combustivel', 'posto'], mercado: ['mercado', 'supermercado', 'feira', 'compras de casa'], transporte: ['gasolina', 'combustivel', 'uber', 'transporte', 'moto', 'carro'],
-    restaurantes: ['ifood', 'delivery', 'restaurante', 'lanche', 'pizza', 'comer fora'], lazer: ['lazer', 'cinema', 'passeio', 'viagem'],
-    saude: ['farmacia', 'remedio', 'medico', 'saude'], assinaturas: ['assinatura', 'netflix', 'streaming', 'spotify'],
+    delivery: ['ifood', 'delivery', '99 food', 'pedir .*(lanche|lanches|pizza|comida|hamburguer|acai|marmita|esfiha|sushi)'],
+    restaurantes: ['ifood', 'delivery', 'restaurantes?', 'lanches?', 'lanchonetes?', 'pizza', 'hamburguer', 'marmita', 'acai', 'comida', 'comer fora', 'jantar', 'almoco'],
+    padaria: ['padaria', 'paes', 'pao', 'doces?', 'sorvete', 'bolo', 'chocolate'],
+    beleza: ['unhas?', 'cabelo', 'barbeiro', 'barbearia', 'salao', 'shampoo', 'xampu', 'maquiagem', 'sobrancelha', 'cosmeticos?', 'cuidados'],
+    pet: ['pet', 'petshop', 'racao', 'veterinario'],
+    combustivel: ['gasolina', 'combustivel', 'posto', 'abastecer', 'etanol', 'alcool'],
+    'compras pessoais': ['roupas?', 'tenis', 'sapatos?', 'presentes?', 'shopee', 'mercado livre'],
+    mercado: ['mercado', 'supermercado', 'feira', 'compras de casa', 'compras do mes'], transporte: ['gasolina', 'combustivel', 'uber', 'transporte', 'moto', 'carro'],
+    lazer: ['lazer', 'cinema', 'passeio', 'viagem'],
+    saude: ['farmacia', 'remedio', 'medico', 'saude'], farmacia: ['farmacia', 'remedio'], assinaturas: ['assinatura', 'netflix', 'streaming', 'spotify'],
     moradia: ['aluguel', 'condominio', 'moradia'], contas: ['luz', 'energia', 'agua', 'internet', 'gas']
   };
   function acharCategoria(db, q) {
-    var achou = null;
-    db.plano.forEach(function (p) {
-      if (p.tipo === 'neutro' || achou) { return; }
-      var n = limpo(p.categoria);
-      if (q.indexOf(n) >= 0) { achou = p.categoria; return; }
-      Object.keys(APELIDOS).forEach(function (k) {
-        if (!achou && n.indexOf(k) >= 0 && APELIDOS[k].some(function (a) { return new RegExp('\\b' + a + '\\b').test(q); })) { achou = p.categoria; }
-      });
+    var achou = null, ps = db.plano.filter(function (p) { return p.tipo !== 'neutro'; });
+    if (!/mercado livre/.test(q)) { ps.forEach(function (p) { if (!achou && q.indexOf(limpo(p.categoria)) >= 0) { achou = p.categoria; } }); }
+    Object.keys(APELIDOS).forEach(function (k) {
+      if (achou || !APELIDOS[k].some(function (a) { return new RegExp('\\b' + a + '\\b').test(q); })) { return; }
+      var p = ps.filter(function (x) { return new RegExp('\\b' + k).test(limpo(x.categoria)); })[0];
+      if (p) { achou = p.categoria; }
     });
     return achou;
+  }
+  /* Meta de gasto da categoria no mês: quanto já foi e quanto resta. Sem meta, devolve null. */
+  function metaDeGasto(db, hoje, cat) {
+    var c = cat && porCategoria(db, mesDe(hoje), hoje).filter(function (x) { return x.nome === cat && x.orcamento > 0; })[0];
+    return c ? { nome: c.nome, meta: c.orcamento, usado: c.valor, resta: c.orcamento - c.valor, dias: dif(hoje, fimDoMes(mesDe(hoje))) } : null;
+  }
+  /* A meta de guardar dinheiro citada pelo nome na pergunta. */
+  function metaCitada(db, q) {
+    return db.metas.filter(function (x) {
+      return limpo(x.nome).split(' ').some(function (w) { return w.length > 3 && new RegExp('\\b' + w.replace(/[^a-z0-9]/g, '') + '\\b').test(q); });
+    })[0];
   }
   function acharMes(q, hoje) {
     var atual = mesDe(hoje);
@@ -756,6 +779,24 @@ var LF = (function () {
       }
     }
 
+    // "queria pedir um lanche de 40, passa da meta?" e "como está a meta de mercado?"
+    var mg = /gastei|gastamos|gastou|\b(contas?|boletos?|faturas?)\b/.test(q) || metaCitada(db, q) ? null : metaDeGasto(db, hoje, acharCategoria(db, q));
+    if (mg) {
+      v = acharValor(q.replace(/\bdia \d+|\b\d+ (dias?|semanas?|mes(es)?)\b|\b99 food\b/g, ''));
+      var restam = mg.dias ? ' para ' + (mg.dias === 1 ? 'o último dia' : 'os ' + mg.dias + ' dias que faltam') + ' do mês' : '', ate0 = mg.nome + ' está em ' + grana(mg.usado, true) + ' de ' + grana(mg.meta, true) + ' neste mês. ';
+      if (v > 0 && /compr|gast|ped(ir|ido)|abastec|cabe|posso|podemos|da pra|da para|consigo|quer|vou|vamos|extrapol|estour|pass(a|ar)\b|meta/.test(q)) {
+        var vai = mg.usado + v, ap = semana(db, hoje).aperto, t = vai > mg.meta ? 'ruim' : vai >= mg.meta * 0.85 ? 'atencao' : 'bom';
+        var fala = mg.resta < 0 ? 'A meta já passou. ' + ate0 + 'Com mais ' + grana(v, true) + ', passa em ' + grana(vai - mg.meta, true) + '.'
+          : vai > mg.meta ? 'Passa da meta. ' + ate0 + 'Com mais ' + grana(v, true) + ', vai a ' + grana(vai, true) + ', ' + grana(vai - mg.meta, true) + ' acima.'
+          : (t === 'bom' ? 'Cabe na meta. ' : 'Cabe, mas fica no limite. ') + ate0 + 'Com mais ' + grana(v, true) + ', sobram ' + grana(mg.meta - vai, true) + restam + '.';
+        if (pode && ap.saldo - v < 0) { fala += ' E o dinheiro não dá: em ' + br(ap.data) + ' faltariam ' + grana(v - ap.saldo, true) + ' na conta.'; t = 'ruim'; }
+        return ok(fala, t);
+      }
+      if (!v && /\bmetas?\b|limite|teto|extrapol|estour|quanto.*(ainda|posso|podemos|resta|sobra|cabe|da pra|da para)/.test(q)) {
+        return ok(ate0 + (mg.resta < 0 ? 'Já passou ' + grana(-mg.resta, true) + '.' : 'Ainda cabem ' + grana(mg.resta, true) + restam + (mg.dias > 1 ? ', uns ' + grana(Math.floor(mg.resta / mg.dias / 100) * 100, true) + ' por dia.' : '.')), mg.resta < 0 ? 'ruim' : mg.resta < mg.meta * 0.15 ? 'atencao' : 'bom');
+      }
+    }
+
     if (/\bdividas?\b|\bdev(emos|endo|o)\b/.test(q)) {
       var dv = dividas(db, hoje), ab = dv.lista.filter(function (x) { return x.saldo > 0; });
       if (!dv.lista.length) { return ok('As dívidas ainda não foram cadastradas na planilha.'); }
@@ -784,21 +825,23 @@ var LF = (function () {
       if (quais.length === 1) {
         var x1 = quais[0], livre = x1.receitas - x1.contas - x1.guardado;
         return ok('Em ' + nomeMes(x1.mes) + ' devem entrar ' + grana(x1.receitas, true) + ', e as contas somam ' + grana(x1.contas + x1.guardado, true) + '. ' + (livre > 0 ? 'Sobram ' + grana(livre, true) + ' para o dia a dia, ' + grana(Math.floor(livre / x1.dias / 100) * 100, true) + ' por dia. ' : 'Faltam ' + grana(-livre, true) + ' só para as contas. ') +
-          'No gasto típico, o mês fecha com ' + (x1.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x1.resultado), true) + '.', x1.resultado < 0 ? 'atencao' : 'bom');
+          (x1.naMeta ? 'Seguindo as metas de gasto' : 'No ritmo de antes') + ', o mês fecha com ' + (x1.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x1.resultado), true) + '.', x1.resultado < 0 ? 'atencao' : 'bom');
       }
       return ok('Pela previsão:\n' + quais.map(function (x) {
         return nomeMes(x.mes) + ': ' + (x.resultado >= 0 ? 'superávit' : 'déficit') + ' de ' + grana(Math.abs(x.resultado), true) + ', com ' + grana(x.saldoFim, true) + ' na conta no fim';
-      }).join('\n') + '\nJá conta o gasto típico do dia a dia.', quais.some(function (x) { return x.resultado < 0 || x.saldoFim < 0; }) ? 'atencao' : 'bom');
+      }).join('\n') + '\nJá conta o dia a dia' + (quais[0].naMeta ? ', pelas metas de gasto.' : ' no ritmo de antes.'), quais.some(function (x) { return x.resultado < 0 || x.saldoFim < 0; }) ? 'atencao' : 'bom');
     }
 
     if (/\bmetas?\b/.test(q) || (/falta|quando|guard|junt|cheg/.test(q) && !/gast|\b(contas?|boletos?|faturas?)\b/.test(q))) {
-      var ms = metas(db, hoje), citada = ms.filter(function (x) {
-        return limpo(x.nome).split(' ').some(function (w) { return w.length > 3 && new RegExp('\\b' + w.replace(/[^a-z0-9]/g, '') + '\\b').test(q); });
-      })[0];
+      var ms = metas(db, hoje), nomeada = metaCitada(db, q), citada = nomeada && ms.filter(function (x) { return x.id === nomeada.id; })[0];
       if (citada) {
         return ok(citada.nome + ': guardados ' + grana(citada.guardado) + ' de ' + grana(citada.alvo) + (citada.falta ? ', faltam ' + grana(citada.falta) : '') + '. ' + citada.texto, citada.tom);
       }
       if (/\bmetas?\b/.test(q)) {
+        var gs = porCategoria(db, m.mes, hoje).filter(function (c) { return c.orcamento > 0; });
+        if (gs.length && (!ms.length || /gast/.test(q))) {
+          return ok('Metas de gasto de ' + nomeMes(m.mes) + ':\n' + gs.map(function (c) { return c.nome + ': ' + grana(c.valor, true) + ' de ' + grana(c.orcamento, true) + (c.valor > c.orcamento ? ' (passou)' : ''); }).join('\n'), gs.some(function (c) { return c.valor > c.orcamento; }) ? 'ruim' : 'bom');
+        }
         if (!ms.length) { return ok('Vocês ainda não têm metas cadastradas.'); }
         return ok(ms.map(function (x) { return x.nome + ' (' + Math.floor(x.parte * 100) + '%): ' + x.texto; }).join('\n'), ms.some(function (x) { return x.tom !== 'bom'; }) ? 'atencao' : 'bom');
       }
@@ -838,7 +881,7 @@ var LF = (function () {
       if (cat) {
         v = soma(despesasDoMes(db, mes, hoje), function (l) { return limpo(l.categoria) === limpo(cat); });
         var orc = (db.porCategoria[limpo(cat)] || {}).orcamento || 0;
-        return ok(cat + ' em ' + nomeMes(mes) + ': ' + grana(v) + '.' + (orc ? (v > orc ? ' Passou ' + grana(v - orc) + ' do limite.' : ' Ainda cabem ' + grana(orc - v) + ' no limite.') : ''), orc && v > orc ? 'ruim' : 'neutro');
+        return ok(cat + ' em ' + nomeMes(mes) + ': ' + grana(v) + '.' + (orc ? (v > orc ? ' Passou ' + grana(v - orc) + ' da meta.' : ' Ainda cabem ' + grana(orc - v) + ' na meta.') : ''), orc && v > orc ? 'ruim' : 'neutro');
       }
       return ok('Em ' + nomeMes(mes) + (mes === m.mes ? ', até hoje,' : '') + ' vocês gastaram ' + grana(soma(despesasDoMes(db, mes, hoje))) + '.');
     }
@@ -909,7 +952,7 @@ var LF = (function () {
   return {
     preparar: preparar, mesConta: mesConta, viraMes: viraMes, temPrevisao: temPrevisao, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
-    itensDoMes: itensDoMes, pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
+    metaDeGasto: metaDeGasto, itensDoMes: itensDoMes, pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
     dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, previsaoPerto: previsaoPerto, datasDaPrevisao: datasDaPrevisao, soma: soma,
     util: { mais: mais, dif: dif, mesDe: mesDe, mesMais: mesMais, fimDoMes: fimDoMes, nomeMes: nomeMes, br: br, grana: grana, limpo: limpo, lerValor: lerValor, semanaDe: semanaDe, p2: p2, ultimoDia: ultimoDia, diaUtil: diaUtil }
   };

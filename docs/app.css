@@ -34,7 +34,7 @@ main { max-width: 620px; margin: auto; padding: 18px 18px 96px; }
 section { margin-bottom: 30px; }
 h1 { font-size: 22px; font-weight: 600; margin-bottom: 14px; }
 h2 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
-.nota { color: var(--suave); font-size: 14px; }
+.nota { color: var(--suave); font-size: 14px; } .seletor + .nota + section { margin-top: 24px; }
 .mais { color: var(--mais); } .menos { color: var(--menos); }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 

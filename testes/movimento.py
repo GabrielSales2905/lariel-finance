@@ -123,6 +123,7 @@ with sync_playwright() as p:
 
     # dívidas e simulador de acordo
     g.click(ABA("metas"))
+    g.click("main .seletor button >> text=Dívidas")
     g.wait_for_selector(".divida")
     g.wait_for_timeout(700)
     FOTOS and g.screenshot(path=str(FOTOS / "8_dividas.png"))
@@ -135,7 +136,7 @@ with sync_playwright() as p:
     FOTOS and g.screenshot(path=str(FOTOS / "8_acordo.png"))
     g.go_back()
     g.wait_for_selector("#folha", state="hidden")
-    g.click(".seletor >> text=Metas")
+    g.click(".seletor >> text=Guardar")
     g.wait_for_selector(".meta")
     ok("metas na mesma aba", g.locator(".meta").count() == 3)
 

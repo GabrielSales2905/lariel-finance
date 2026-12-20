@@ -152,8 +152,8 @@ igual('quanto falta na semana', LF.semana(db, HOJE).falta, 25055);
 igual('com folga não falta nada', LF.semana(LF.preparar(b4), HOJE).falta, 0);
 
 // próximos meses. Mercado: 400, 1000 e 600; o mês típico é 600
-function comHistorico(extra) {
-  var b = base();
+function comHistorico(extra, meta) {
+  var b = base(); b.plano[3].orcamento = meta || 0;
   [['2026-09-10', 400], ['2026-10-10', 1000], ['2026-11-10', 600]].concat(extra || []).forEach(function (x, i) {
     b.lancamentos.push({ id: 'h' + i, data: x[0], descricao: 'Compra', categoria: 'Mercado', valor: x[1], pessoa: 'Casa', conta: 'Banco', vencimento: x[0], pago: x[2] ? '' : x[0], parcela: x[2] || '' });
   });
@@ -177,6 +177,28 @@ igual('sem previsão cadastrada não fala do futuro', [LF.temPrevisao(LF.prepara
 zero.plano.push({ categoria: 'Bico', grupo: 'R', tipo: 'Receita' }, { categoria: 'Luz', grupo: 'C', tipo: 'Despesa' });
 zero.previsoes = ['Bico', 'Luz'].map(function (c, i) { return { id: 'Z' + i, descricao: c, categoria: c, valor: 1, frequencia: 'Mensal', dia: '5', inicio: '2027-01-01' }; });
 igual('avisa mês no vermelho', LF.recados(LF.preparar(zero), HOJE).some(function (x) { return /janeiro, fevereiro e março devem fechar no vermelho/.test(x.texto); }), true);
+// meta de gasto: o dia a dia usa 500, o combinado, e não os 600 de costume; dezembro já gastou 150,55
+var pm = LF.previsao(comHistorico(null, 500), HOJE, 3);
+igual('com meta, a previsão usa a meta', [pm.atual].concat(pm.meses).map(function (x) { return [x.diaADia / 100, x.naMeta / 100, x.resultado / 100]; }), [[349.45, 349.45, 610], [500, 500, 1100], [500, 500, 1000], [500, 500, 1000]]);
+igual('sem meta, nada conta como meta', pv.meses[0].naMeta, 0);
+igual('categoria com conta prevista não vira meta do dia a dia', (function () { var b = base(); b.plano[2].orcamento = 950; return Object.keys(LF.diaADia(LF.preparar(b), HOJE).metas); })(), ['Mercado']);
+// saldo 5000, meta de mercado 500 e 150,55 já gastos
+tem('compra cabe na meta', 'queria fazer uma compra de mercado de 100 reais', 'Cabe na meta. Mercado está em R$ 151 de R$ 500 neste mês. Com mais R$ 100, sobram R$ 249 para os 12 dias que faltam do mês.', LF.preparar(b4));
+tem('compra fica no limite', 'posso gastar 300 no supermercado?', 'Cabe, mas fica no limite.', LF.preparar(b4));
+tem('compra passa da meta', 'vou gastar 400 no mercado, vai extrapolar a meta?', 'Passa da meta. Mercado está em R$ 151 de R$ 500 neste mês. Com mais R$ 400, vai a R$ 551, R$ 51 acima.', LF.preparar(b4));
+tem('cabe na meta, mas não no caixa', 'posso gastar 100 no mercado?', 'E o dinheiro não dá: em 26/12 faltariam', db);
+tem('como está a meta', 'como está a meta de mercado?', 'Ainda cabem R$ 349 para os 12 dias que faltam do mês, uns R$ 29 por dia.', LF.preparar(b4));
+tem('quanto ainda cabe', 'quanto ainda posso gastar de mercado?', 'Ainda cabem R$ 349', LF.preparar(b4));
+tem('todas as metas de gasto', 'como estão as metas?', 'Mercado: R$ 151 de R$ 500', LF.preparar(b4));
+tem('meta já estourada', 'posso gastar 50 no mercado?', 'A meta já passou.', (function () { var b = base(); b.contas[0].saldo = 5000; b.plano[3].orcamento = 100; return LF.preparar(b); })());
+// lanche, pedido e restaurante em categorias diferentes
+(function () {
+  var b = base(); b.contas[0].saldo = 5000;
+  [['Restaurantes e lanches', 400], ['Delivery', 300], ['Combustível', 500], ['Beleza e cuidados', 200], ['Padaria e doces', 100]].forEach(function (c) { b.plano.push({ categoria: c[0], grupo: 'V', tipo: 'Despesa', orcamento: c[1] }); });
+  var x = LF.preparar(b);
+  igual('cada pergunta acha a categoria certa', ['quero comprar um lanche de 40', 'queria pedir um lanche de 40', 'posso pedir ifood de 40?', 'vou abastecer 40 reais', 'posso fazer a unha de 40?', 'posso comprar um bolo de 40?', 'beleza, posso pedir uma pizza de 40?', 'posso gastar 40 no mercado?', 'cabe um delivery de 40?'].map(function (q) { return (/(?:\. )(.+?) está em/.exec(r(q, x)) || [])[1]; }),
+    ['Restaurantes e lanches', 'Delivery', 'Delivery', 'Combustível', 'Beleza e cuidados', 'Padaria e doces', 'Delivery', 'Mercado', 'Delivery']);
+})();
 tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
 tem('mês que vem', 'como fica o mês que vem?', 'Em janeiro devem entrar', comHistorico());
 tem('mês que vem fecha no azul', 'como fica o mês que vem?', 'o mês fecha com superávit', comHistorico());
@@ -219,7 +241,7 @@ tem('compra continua sendo compra', 'dá pra comprar um tênis de 300 reais?', '
 
 // extratos que começam no meio do mês e terminam antes de hoje
 function cortado(inicio, ate, compras) {
-  return LF.preparar({ config: { inicio: inicio, ate: ate }, plano: zero.plano, previsoes: [], contas: zero.contas, lancamentos: compras.map(function (x, i) { return { id: 'k' + i, data: x[0], descricao: 'C', categoria: 'Mercado', valor: x[1], conta: 'B', pago: x[0] }; }) });
+  return LF.preparar({ config: { inicio: inicio, ate: ate }, plano: zero.plano.map(function (p) { return { categoria: p.categoria, grupo: p.grupo, tipo: p.tipo }; }), previsoes: [], contas: zero.contas, lancamentos: compras.map(function (x, i) { return { id: 'k' + i, data: x[0], descricao: 'C', categoria: 'Mercado', valor: x[1], conta: 'B', pago: x[0] }; }) });
 }
 igual('mês cortado não vira mês típico', (function (x) { return [x.tipico, x.meses]; })(LF.diaADia(cortado('2026-10-20', '2026-12-18', [['2026-10-25', 50], ['2026-11-10', 600], ['2026-12-10', 100]]), HOJE)), [{ Mercado: 60000 }, 1]);
 // 30 dias de 19/11 a 18/12 com 900: ritmo de 900 por mês

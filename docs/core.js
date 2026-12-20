@@ -366,6 +366,13 @@ var LF = (function () {
   }
 
   // ---------- DRE ----------
+  /*
+   * Mês em que o valor conta no resultado. O salário do fim do mês paga as contas do mês seguinte,
+   * então o que cai do dia 28 em diante, no grupo Salários do plano, conta lá. Caixa e saldo seguem a data real.
+   */
+  var VIRA = 28;
+  function viraMes(db, cat) { var p = db.porCategoria[limpo(cat)]; return !!p && p.tipo === 'receita' && /^salario/.test(limpo(p.grupo)); }
+  function mesConta(db, cat, data) { return +data.slice(8) >= VIRA && viraMes(db, cat) ? mesMais(mesDe(data), 1) : mesDe(data); }
   var JUROS = 'Juros dentro das parcelas';
   /*
    * realizado: já aconteceu. previsto: soma as contas e receitas que faltam.
@@ -389,12 +396,12 @@ var LF = (function () {
     }
     function parcela(cat, valor, juros, campos) { poe(cat, valor - juros, campos); if (juros) { poe(JUROS, juros, campos); } }
     db.lancamentos.forEach(function (l) {
-      if (l.tipo !== 'neutro' && mesDe(l.data) === mes) { parcela(l.categoria, l.valor, l.juros, l.data <= hoje ? ['realizado', 'previsto', 'projetado'] : ['previsto', 'projetado']); }
+      if (l.tipo !== 'neutro' && mesConta(db, l.categoria, l.data) === mes) { parcela(l.categoria, l.valor, l.juros, l.data <= hoje ? ['realizado', 'previsto', 'projetado'] : ['previsto', 'projetado']); }
     });
     if (mes >= atual) {
-      casar(db, mes + '-01', fimDoMes(mes)).forEach(function (o) {
+      casar(db, mesMais(mes, -1) + '-' + VIRA, fimDoMes(mes)).forEach(function (o) {
         var p = o.previsao;
-        if (o.lancamento || p.tipo === 'neutro') { return; }
+        if (o.lancamento || p.tipo === 'neutro' || mesConta(db, p.categoria, o.data) !== mes) { return; }
         if (entra(p.tipo) && o.data < hoje && (p.frequencia === 'escala' || !(db.config.ate && o.data > db.config.ate))) { return; }
         parcela(p.categoria, p.valor, jurosPrevisto(db, p, o.data), ['previsto', 'projetado']);
       });
@@ -868,7 +875,7 @@ var LF = (function () {
   }
 
   return {
-    preparar: preparar, temPrevisao: temPrevisao, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
+    preparar: preparar, mesConta: mesConta, viraMes: viraMes, temPrevisao: temPrevisao, saldoHoje: saldoHoje, emAberto: emAberto, agruparFaturas: agruparFaturas, projetar: projetar,
     mesAtual: mesAtual, semana: semana, dre: dre, porPessoa: porPessoa, porCategoria: porCategoria, meses: meses,
     pagasNoMes: pagasNoMes, recados: recados, responder: responder, indicadores: indicadores, resumoParaIA: resumoParaIA,
     dividas: dividas, simularParcela: simularParcela, gasto: gasto, entra: entra, JUROS: JUROS, diaADia: diaADia, previsao: previsao, compromissos: compromissos, metas: metas, casar: casar, previsaoPerto: previsaoPerto, datasDaPrevisao: datasDaPrevisao, soma: soma,

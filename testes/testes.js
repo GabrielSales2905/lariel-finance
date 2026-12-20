@@ -232,6 +232,16 @@ igual('escala: dia que passou sem cair não vira cobrança', (function () {
   return LF.emAberto(LF.preparar(b), HOJE, U.mais(HOJE, 1)).filter(function (i) { return i.descricao === 'Entregas'; }).map(function (i) { return i.data; });
 })(), [HOJE, U.mais(HOJE, 1)]);
 
+// salário do fim do mês conta no mês seguinte, só no grupo Salários; o caixa não muda
+(function () {
+  function com(grupo) { var b = base(); b.plano[0].grupo = grupo; return LF.preparar(b); }
+  var a = com('Receitas'), s = com('Salários');
+  function rec(d, m) { return LF.dre(d, m, HOJE).previsto.receitas / 100; }
+  igual('salário do dia 28 muda de mês', [rec(a, '2026-12') - rec(s, '2026-12'), LF.mesConta(s, 'Salário', '2026-12-27'), LF.mesConta(s, 'Salário', '2026-12-31'), LF.mesConta(s, 'Renda extra', '2026-12-31')], [0, '2026-12', '2027-01', '2026-12']);
+  igual('novembro perde o salário do dia 28', [rec(a, '2026-11') - rec(s, '2026-11'), rec(s, '2027-01')], [2000, rec(a, '2027-01')]);
+  igual('caixa segue a data real', LF.previsao(s, HOJE, 3).meses.map(function (x) { return x.saldoFim; }), LF.previsao(a, HOJE, 3).meses.map(function (x) { return x.saldoFim; }));
+})();
+
 // privacidade: nada de descrição, conta ou nome para a IA
 var ia = JSON.stringify(LF.resumoParaIA(db, HOJE));
 igual('IA não recebe nomes nem descrições', ['Banco', 'Loja', 'Beto', 'Ana', 'Pix', 'Cartão X'].filter(function (t) { return ia.indexOf(t) >= 0; }), []);

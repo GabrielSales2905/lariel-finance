@@ -604,6 +604,7 @@
         el('div', { classe: 'tr cab' }, el('span', {}, 'Toque para abrir'), el('span', {}, futuro ? 'Projetado' : aberto ? 'Realizado' : 'No mês'), el('span', {}, aberto ? 'Projetado' : 'Mês anterior')),
         NIVEIS.map(nivel),
         !futuro && !aberto ? null : el('p', { classe: 'nota explica' }, (aberto ? 'O projetado soma o que já aconteceu, as contas que faltam' : 'Soma as contas e receitas previstas') + ' e o dia a dia estimado.')),
+      db.plano.some(function (x) { return LF.viraMes(db, x.categoria); }) ? el('p', { classe: 'nota' }, 'O salário que cai do dia 28 em diante conta no mês seguinte, porque paga as contas dele.') : null,
       pode && matriz('Projeção mês a mês', cols, [
         ['Receita', f('receitas', 1), true], ['Trabalho', f('custos', -1)], ['Viver', f('viver', -1)], ['Operacional', f('operacional', 1), true], ['Juros', f('financeiras', -1)], ['Líquido', f('resultado', 1), true],
         ['Dívidas', f('dividas', -1)], ['Metas', f('guardado', -1)], ['Sobra', f('sobra', 1), true]], 'Aqui a compra no cartão conta no dia da compra. O saldo dia a dia está na Previsão.'),

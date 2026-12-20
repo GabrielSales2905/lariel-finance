@@ -122,12 +122,13 @@ function montarDRE() {
     g.cats.push(p.categoria);
   });
   function bloco(g) {
-    var topo = linhas.length + 2;
+    var topo = linhas.length + 2, salario = g.tipo === 'receita' && /^salario/.test(LF.util.limpo(g.nome));
     fortes.push(linha(g.nome, function (c) { return '=SUM(' + c + (topo + 1) + ':' + c + (topo + g.cats.length) + ')'; }));
     g.cats.forEach(function (cat) {
       var r = linhas.length + 2;
       linha('   ' + cat, function (c) {
-        return "=SUMIFS('Lançamentos'!$E:$E,'Lançamentos'!$D:$D,TRIM($A" + r + "),'Lançamentos'!$B:$B,\">=\"&" + c + "$1,'Lançamentos'!$B:$B,\"<\"&EDATE(" + c + '$1,1))';
+        var de = salario ? '(EDATE(' + c + '$1,-1)+27)' : c + '$1', ate = salario ? '(' + c + '$1+27)' : 'EDATE(' + c + '$1,1)'; // salário do dia 28 em diante conta no mês seguinte
+        return "=SUMIFS('Lançamentos'!$E:$E,'Lançamentos'!$D:$D,TRIM($A" + r + "),'Lançamentos'!$B:$B,\">=\"&" + de + ",'Lançamentos'!$B:$B,\"<\"&" + ate + ')';
       });
     });
     return topo;

@@ -214,10 +214,10 @@ tem('meta já estourada', 'posso gastar 50 no mercado?', 'A meta já passou.', (
 // lanche, pedido e restaurante em categorias diferentes
 (function () {
   var b = base(); b.contas[0].saldo = 5000;
-  [['Restaurantes e lanches', 400], ['Delivery', 300], ['Combustível', 500], ['Beleza e cuidados', 200], ['Padaria e doces', 100]].forEach(function (c) { b.plano.push({ categoria: c[0], grupo: 'V', tipo: 'Despesa', orcamento: c[1] }); });
+  [['Restaurantes e lanches', 400], ['Delivery', 300], ['Combustível', 500], ['Beleza e cuidados', 200], ['Padaria e doces', 100], ['Roupas e calçados', 80], ['Emagrecimento', 60], ['Outras compras', 50]].forEach(function (c) { b.plano.push({ categoria: c[0], grupo: 'V', tipo: 'Despesa', orcamento: c[1] }); });
   var x = LF.preparar(b);
-  igual('cada pergunta acha a categoria certa', ['quero comprar um lanche de 40', 'queria pedir um lanche de 40', 'posso pedir ifood de 40?', 'vou abastecer 40 reais', 'posso fazer a unha de 40?', 'posso comprar um bolo de 40?', 'beleza, posso pedir uma pizza de 40?', 'posso gastar 40 no mercado?', 'cabe um delivery de 40?'].map(function (q) { return (/(?:\. )(.+?) está em/.exec(r(q, x)) || [])[1]; }),
-    ['Restaurantes e lanches', 'Delivery', 'Delivery', 'Combustível', 'Beleza e cuidados', 'Padaria e doces', 'Delivery', 'Mercado', 'Delivery']);
+  igual('cada pergunta acha a categoria certa', ['quero comprar um lanche de 40', 'queria pedir um lanche de 40', 'posso pedir ifood de 40?', 'vou abastecer 40 reais', 'posso fazer a unha de 40?', 'posso comprar um bolo de 40?', 'beleza, posso pedir uma pizza de 40?', 'posso gastar 40 no mercado?', 'cabe um delivery de 40?', 'posso comprar um creme de 40?', 'queria comprar uma blusa de 40', 'posso comprar um suplemento de 40 para emagrecer?', 'posso gastar 40 num presente?', 'cabe 40 no mercado livre?'].map(function (q) { return (/(?:\. )(.+?) está em/.exec(r(q, x)) || [])[1]; }),
+    ['Restaurantes e lanches', 'Delivery', 'Delivery', 'Combustível', 'Beleza e cuidados', 'Padaria e doces', 'Delivery', 'Mercado', 'Delivery', 'Beleza e cuidados', 'Roupas e calçados', 'Emagrecimento', 'Outras compras', 'Outras compras']);
 })();
 tem('pergunta da previsão', 'qual a previsão dos próximos 3 meses?', 'janeiro: superávit de R$ 1.000', comHistorico());
 tem('mês que vem', 'como fica o mês que vem?', 'Em janeiro devem entrar', comHistorico());

@@ -16,7 +16,7 @@ function gerarDemo(hoje) {
     ['Reserva e investimentos', 'Guardado', 'Investimento', 0],
     ['Empréstimo recebido', 'Dinheiro emprestado', 'Empréstimo', 0],
     ['Transferência entre contas', 'Fora da DRE', 'Neutro', 0], ['Pagamento de fatura', 'Fora da DRE', 'Neutro', 0]
-  ].map(function (p) { return { categoria: p[0], grupo: p[1], tipo: p[2], orcamento: p[3] }; });
+  ].map(function (p) { return { categoria: p[0], grupo: p[1], tipo: p[2], orcamento: p[3] || '' }; });
 
   var inicio = u.mesMais(atual, -4) + '-01';
   var previsoes = [

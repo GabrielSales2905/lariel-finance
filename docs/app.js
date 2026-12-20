@@ -148,8 +148,9 @@
   }
 
   // ---------- dados ----------
+  var METAS_DESDE = '2027-01'; // as metas de gasto da família valem a partir deste mês
   function usar(bruto, origem, quando) {
-    est.hoje = hojeLocal(); est.bruto = JSON.stringify(bruto); est.db = LF.preparar(bruto); est.db.demo = !!bruto.demo; est.origem = origem; est.quando = quando || Date.now();
+    est.hoje = hojeLocal(); est.bruto = JSON.stringify(bruto); est.db = LF.preparar(bruto); est.db.demo = !!bruto.demo; if (!bruto.demo && !est.db.config.metasDesde) { est.db.config.metasDesde = METAS_DESDE; } est.origem = origem; est.quando = quando || Date.now();
   }
   function abrirGuardado() {
     if (!acesso()) { usar(gerarDemo(hojeLocal()), 'demo'); return; }
@@ -592,6 +593,18 @@
   function blocoGastos() {
     var h = est.hoje, mes = U.mesDe(h), dias = U.dif(h, U.fimDoMes(mes)), tip = calc('diaADia').tipico;
     var ms = LF.porCategoria(est.db, mes, h).filter(function (c) { return c.orcamento > 0; }).sort(function (a, b) { return b.valor / b.orcamento - a.valor / a.orcamento; });
+    var fora = est.db.plano.filter(function (p) { return p.zerada; }).map(function (p) { return p.categoria; }), semGasto = fora.length ? el('p', { classe: 'nota' }, 'Combinado de não gastar: ' + fora.join(', ') + '.') : null;
+    var virao = LF.valeMeta(est.db, mes) ? [] : est.db.plano.filter(function (p) { return p.orcamento > 0; });
+    if (virao.length) {
+      var gasto = {}; LF.porCategoria(est.db, mes, h).forEach(function (c) { gasto[c.nome] = c.valor; });
+      var nm = U.nomeMes(est.db.config.metasDesde);
+      return [el('section', {}, el('p', { classe: 'titulo' }, 'Metas de gasto por mês'), el('p', { classe: 'valor-folha' }, vivo(virao.reduce(function (t, p) { return t + p.orcamento; }, 0), true)),
+          el('p', { classe: 'nota' }, 'Começam a valer em ' + nm + '. ' + maiuscula(U.nomeMes(mes)) + ' aparece só para comparar.')),
+        el('section', {}, el('h2', {}, 'Por categoria'), virao.map(function (p) {
+          return el('button', { classe: 'limite nasce', 'aria-haspopup': 'dialog', aoTocar: function () { folhaGastos(p.categoria, [p.categoria], mes); } },
+            el('span', { classe: 'cima' }, el('span', {}, p.categoria), el('span', { classe: 'num' }, grana(p.orcamento, true))), el('small', {}, maiuscula(U.nomeMes(mes)) + ' até hoje: ' + grana(gasto[p.categoria] || 0, true)));
+        })), semGasto];
+    }
     if (!ms.length) {
       var cs = Object.keys(tip).map(function (c) { return { nome: c, valor: tip[c], tipo: 'despesa' }; }).sort(function (x, y) { return y.valor - x.valor; }).slice(0, 8);
       return [el('p', { classe: 'nota' }, 'Nenhuma meta de gasto ainda. Com elas, o app avisa quando vocês chegam perto do teto, e a previsão passa a usar as metas.'),
@@ -600,7 +613,7 @@
     var meta = ms.reduce(function (t, c) { return t + c.orcamento; }, 0), foi = LF.soma(ms), cabe = ms.reduce(function (t, c) { return t + Math.max(0, c.orcamento - c.valor); }, 0);
     return [el('section', {}, el('p', { classe: 'titulo' }, 'Ainda cabe nas metas de ' + U.nomeMes(mes)), el('p', { classe: 'valor-folha' }, vivo(cabe, true)),
         linha('Metas do mês', grana(meta, true)), linha('Já gasto', num(-foi, true)), linha('Dias que faltam', String(dias))),
-      el('section', {}, el('h2', {}, 'Por categoria'), barrasDeMeta(ms, mes)),
+      el('section', {}, el('h2', {}, 'Por categoria'), barrasDeMeta(ms, mes)), semGasto,
       el('p', { classe: 'nota' }, 'Antes de comprar, pergunte ao robô: "Posso pedir um lanche de 40 reais?" Ele diz se cabe na meta.')];
   }
 

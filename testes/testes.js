@@ -153,7 +153,7 @@ igual('com folga não falta nada', LF.semana(LF.preparar(b4), HOJE).falta, 0);
 
 // próximos meses. Mercado: 400, 1000 e 600; o mês típico é 600
 function comHistorico(extra, meta) {
-  var b = base(); b.plano[3].orcamento = meta || 0;
+  var b = base(); b.plano[3].orcamento = meta || '';
   [['2026-09-10', 400], ['2026-10-10', 1000], ['2026-11-10', 600]].concat(extra || []).forEach(function (x, i) {
     b.lancamentos.push({ id: 'h' + i, data: x[0], descricao: 'Compra', categoria: 'Mercado', valor: x[1], pessoa: 'Casa', conta: 'Banco', vencimento: x[0], pago: x[2] ? '' : x[0], parcela: x[2] || '' });
   });
@@ -182,6 +182,19 @@ var pm = LF.previsao(comHistorico(null, 500), HOJE, 3);
 igual('com meta, a previsão usa a meta', [pm.atual].concat(pm.meses).map(function (x) { return [x.diaADia / 100, x.naMeta / 100, x.resultado / 100]; }), [[349.45, 349.45, 610], [500, 500, 1100], [500, 500, 1000], [500, 500, 1000]]);
 igual('sem meta, nada conta como meta', pv.meses[0].naMeta, 0);
 igual('categoria com conta prevista não vira meta do dia a dia', (function () { var b = base(); b.plano[2].orcamento = 950; return Object.keys(LF.diaADia(LF.preparar(b), HOJE).metas); })(), ['Mercado']);
+// metas que começam em janeiro: dezembro fica no costume (600 - 150,55) e não tem limite
+var bj = function (meta) { var b = base(); b.config.metasDesde = '2027-01'; b.contas[0].saldo = 5000; b.plano[3].orcamento = meta; return b; };
+var pj = (function () { var d = comHistorico(null, 500); d.config.metasDesde = '2027-01'; return LF.previsao(d, HOJE, 3); })();
+igual('meta com mês para começar', [pj.atual].concat(pj.meses).map(function (x) { return [x.diaADia / 100, x.naMeta / 100]; }), [[449.45, 0], [500, 500], [500, 500], [500, 500]]);
+igual('antes de começar não há limite', [LF.metaDeGasto(LF.preparar(bj(500)), HOJE, 'Mercado'), LF.metaDeGasto(LF.preparar(bj(500)), '2027-01-03', 'Mercado').resta, LF.recados(LF.preparar(bj(100)), HOJE).some(function (x) { return /meta/.test(x.texto); })], [null, 50000, false]);
+tem('compra antes de as metas começarem', 'posso gastar 100 no mercado?', 'As metas começam em janeiro. Mercado já está em R$ 151 em dezembro, e a meta será de R$ 500 por mês. Dá, sim.', LF.preparar(bj(500)));
+tem('lista das metas que vêm', 'quais são as metas de gasto?', 'As metas de gasto começam em janeiro:\nMercado: R$ 500', LF.preparar(bj(500)));
+// zero escrito: combinaram não gastar
+var nada = LF.previsao(comHistorico(null, '0'), HOJE, 3);
+igual('combinado de não gastar sai da previsão', [nada.atual].concat(nada.meses).map(function (x) { return x.diaADia; }), [0, 0, 0, 0]);
+igual('avisa gasto no que foi cortado', LF.recados(LF.preparar((function () { var b = base(); b.plano[3].orcamento = 0; return b; })()), HOJE).some(function (x) { return /Mercado: o combinado era não gastar, e já foram R\$.150,55/.test(x.texto); }), true);
+tem('pergunta sobre o que foi cortado', 'posso gastar 100 no mercado?', 'O combinado é não gastar com Mercado.', (function () { var b = base(); b.plano[3].orcamento = 0; b.contas[0].saldo = 5000; return LF.preparar(b); })());
+tem('meta com hífen no nome', 'quanto falta pro ar-condicionado?', 'Ar-condicionado: guardados R$ 0,00 de R$ 2.500,00', (function () { var b = base(); b.metas = [{ id: 'M1', nome: 'Ar-condicionado', alvo: 2500, guardado: 0, desde: '2027-01-01', prazo: '2027-12-31' }]; return LF.preparar(b); })());
 // saldo 5000, meta de mercado 500 e 150,55 já gastos
 tem('compra cabe na meta', 'queria fazer uma compra de mercado de 100 reais', 'Cabe na meta. Mercado está em R$ 151 de R$ 500 neste mês. Com mais R$ 100, sobram R$ 249 para os 12 dias que faltam do mês.', LF.preparar(b4));
 tem('compra fica no limite', 'posso gastar 300 no supermercado?', 'Cabe, mas fica no limite.', LF.preparar(b4));
